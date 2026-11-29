@@ -53,6 +53,16 @@ std::uint64_t loopCount(const RuntimeValue& value, const std::string& purpose)
 void Interpreter::run(const Program& program)
 {
     const AnalysisResult analysis = validateProgram(program);
+    runValidated(program, analysis);
+}
+
+void Interpreter::run(const PreparedProgram& prepared)
+{
+    runValidated(prepared.program_, prepared.analysis_);
+}
+
+void Interpreter::runValidated(const Program& program, const AnalysisResult& analysis)
+{
     analysis_ = &analysis;
     usingNamespaces_ = program.usingNamespaces;
     const auto main = std::find_if(program.functions.begin(), program.functions.end(), [](const Function& function) { return function.name == "main"; });

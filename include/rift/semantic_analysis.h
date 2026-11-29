@@ -24,4 +24,25 @@ struct AnalysisResult {
 
 AnalysisResult validateProgram(const Program& program);
 
+class Interpreter;
+
+class PreparedProgram {
+public:
+    PreparedProgram(PreparedProgram&&) = default;
+    PreparedProgram& operator=(PreparedProgram&&) = default;
+    PreparedProgram(const PreparedProgram&) = delete;
+    PreparedProgram& operator=(const PreparedProgram&) = delete;
+
+private:
+    friend class Interpreter;
+    friend PreparedProgram prepareProgram(Program program);
+
+    explicit PreparedProgram(Program program);
+
+    Program program_;
+    AnalysisResult analysis_;
+};
+
+PreparedProgram prepareProgram(Program program);
+
 }

@@ -251,12 +251,30 @@ int runBenchmarks()
     std::string largeSource = "func main() {\n";
     for (int i = 0; i < 3000; ++i) largeSource += "v" + std::to_string(i) + ": int = " + std::to_string(i) + "\n";
     largeSource += "}\n";
+    const auto largeTokens = Lexer(largeSource).tokenize();
+    std::size_t tokenTextCapacity = 0;
+    for (const auto& token : largeTokens) tokenTextCapacity += token.text.capacity();
+    measure("large AST lexing (3000 declarations)", 1, [&] {
+        auto tokens = Lexer(largeSource).tokenize();
+        resultSink += tokens.size();
+    });
+    measure("large AST parsing (3000 declarations; pre-tokenized)", 1, [&] {
+        Parser parser(largeTokens);
+        auto program = parser.parse();
+        resultSink += program.functions.size();
+    });
     Program largeProgram;
     measure("large AST parse (3000 declarations)", 1, [&] { largeProgram = parseSource(largeSource); });
     std::size_t statementCount = 0, expressionCount = 0;
     for (const auto& function : largeProgram.functions) countStatements(function.statements, statementCount, expressionCount);
+    measure("large AST traversal (3000 declarations)", 1, [&] {
+        std::size_t statements = 0, expressions = 0;
+        for (const auto& function : largeProgram.functions) countStatements(function.statements, statements, expressions);
+        resultSink += statements + expressions;
+    });
     std::cout << "AST nodes: " << statementCount << " statements, " << expressionCount << " expressions; "
-              << "object-size estimate=" << statementCount * sizeof(Statement) + expressionCount * sizeof(Expression) << " bytes\n";
+              << "object-size estimate=" << statementCount * sizeof(Statement) + expressionCount * sizeof(Expression) << " bytes; "
+              << largeTokens.size() << " tokens, token text capacity=" << tokenTextCapacity << " bytes\n";
 
     auto runWorkload = [](const std::string& label, const std::string& source, std::size_t runs) {
         Program program = parseSource(source);
@@ -264,6 +282,11 @@ int runBenchmarks()
         measure(label, runs, [&] { for (std::size_t i = 0; i < runs; ++i) interpreter.run(program); });
     };
     runWorkload("no-op interpreter run", emptyProgram(), 150);
+    const auto preparedEmptyProgram = prepareProgram(parseSource(emptyProgram()));
+    Interpreter preparedEmptyInterpreter;
+    measure("no-op prepared interpreter run", 150, [&] {
+        for (int i = 0; i < 150; ++i) preparedEmptyInterpreter.run(preparedEmptyProgram);
+    });
     runWorkload("empty function calls (100 calls)", "func noop() {}\nfunc main() { for i := 0; i < 100; i++ { noop() } }\n", 5);
     runWorkload("minimal arithmetic execution", "func main() { value := 1 + 2 }\n", 100);
     runWorkload("arithmetic plus recursion (250 frames)", arithmeticProgram(), 150);

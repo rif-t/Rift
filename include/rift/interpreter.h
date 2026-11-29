@@ -15,8 +15,10 @@ class Interpreter
 {
 public:
     void run(const Program& program);
+    void run(const PreparedProgram& program);
 
 private:
+    void runValidated(const Program& program, const AnalysisResult& analysis);
     void executeStatements(const std::vector<Statement>& statements, bool clearSlots = true);
     RuntimeValue callFunction(const std::string& name, const std::vector<RuntimeValue>& arguments, const Function* selected = nullptr);
 

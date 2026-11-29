@@ -548,4 +548,14 @@ AnalysisResult validateProgram(const Program& program)
     return result;
 }
 
+PreparedProgram::PreparedProgram(Program program)
+    : program_(std::move(program)), analysis_(validateProgram(program_))
+{
+}
+
+PreparedProgram prepareProgram(Program program)
+{
+    return PreparedProgram(std::move(program));
+}
+
 }
