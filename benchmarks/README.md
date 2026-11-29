@@ -16,9 +16,9 @@ cmake --build build-bench --config Release --target rift_bench
 ./build-bench/rift_bench
 ```
 
-Run the benchmark at least three times and compare medians. It reports timings
-per operation, total ordinary `new`/`new[]` calls and bytes for each sample,
-and the `sizeof` values of key runtime and AST types. Allocation counting does
+Run at least seven separate Release processes and compare process medians. The
+benchmark reports timings per operation, ordinary `new`/`new[]` calls and
+bytes, and the `sizeof` values of key runtime and AST types. Allocation counting does
 not include aligned allocations or allocator metadata. AST object-size estimates
 exclude vectors, strings, and allocator overhead.
 
@@ -29,10 +29,15 @@ traversal for the large program, and includes semantic analysis, arrays, loops,
 and repeated execution of a prepared program. The final microbenchmarks measure
 `UInt128` multiplication, division, and decimal formatting. `run(Program)`
 timings include semantic validation; prepared-program timings measure execution
-after validation has already happened.
+after validation has already happened. Prepared-program workloads cover
+arithmetic, recursion, loops, and array copy-on-write at 1, 2, 5, 10, 100, and
+1,000 executions, with preparation, first execution, and subsequent execution
+measured separately.
 
 See [Optimization Package 2](optimization_package_2.md) for the staged runtime,
 AST, and memory investigation and its raw repeated measurements.
+See [Optimization Completion Results](optimization_completion_results.md) for
+the latest prepared-program comparison, break-even estimates, and full raw runs.
 
 ## Baseline
 
