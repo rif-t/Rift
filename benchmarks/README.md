@@ -24,10 +24,15 @@ exclude vectors, strings, and allocator overhead.
 
 Workloads cover parsing a 3,000-declaration program, interpreter setup, recursive
 arithmetic/function calls, local-variable lookup, string concatenation, and
-100-level nested expressions. They do not yet include a loop workload. The final
-microbenchmarks measure `UInt128` multiplication, division, and decimal
-formatting. Runtime timings include semantic validation and interpreter setup
-once per run.
+100-level nested expressions. The benchmark separates lexing, parsing, and AST
+traversal for the large program, and includes semantic analysis, arrays, loops,
+and repeated execution of a prepared program. The final microbenchmarks measure
+`UInt128` multiplication, division, and decimal formatting. `run(Program)`
+timings include semantic validation; prepared-program timings measure execution
+after validation has already happened.
+
+See [Optimization Package 2](optimization_package_2.md) for the staged runtime,
+AST, and memory investigation and its raw repeated measurements.
 
 ## Baseline
 
@@ -49,7 +54,9 @@ from the benchmark's fixed sample counts.
 | `UInt128` divide | 178 ns | 0 | 0 |
 | `UInt128` decimal formatting | 553 ns | 1 | 48 |
 
-The current AST sizes are `Expression` 192 bytes and `Statement` 168 bytes.
+In this historical baseline revision, `Expression` was 192 bytes and
+`Statement` was 168 bytes; see the Package 2 report for sizes measured on the
+current source revision.
 The 3,000-declaration sample contains 3,000 of each, or about 1.08 MB in node
 objects alone. Parsing this sample allocates about 5.89 MB including tokens,
 containers, strings, and allocation overhead. The recursive interpreter
