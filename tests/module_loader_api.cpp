@@ -1,9 +1,13 @@
 #include "rift/interpreter.h"
+#include "rift/lexer.h"
 #include "rift/module_loader.h"
+#include "rift/parser.h"
 #include "rift/semantic_analysis.h"
 
 #include <algorithm>
 #include <cassert>
+#include <iostream>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -22,4 +26,36 @@ int main(int argc, char* argv[])
     rift::Interpreter interpreter;
     interpreter.run(relocated);
     interpreter.run(relocated);
+
+    const std::string source = R"(using std
+func edit(values: int[]) { values[0] = 9 }
+func factorial(n: int) -> int {
+    if n == 0 { return 1 }
+    return n * factorial(n - 1)
+}
+func main() {
+    values := [1, 2]
+    edit(values)
+    total := 0
+    for i := 0; i < 3; i++ { total += i }
+    println("{} {} {}", factorial(5), total, values)
+}
+)";
+    rift::Lexer lexer(source);
+    auto tokens = lexer.tokenize();
+    rift::Parser parser(tokens);
+    auto preparedProgram = rift::prepareProgram(parser.parse());
+    auto movedPreparedProgram = std::move(preparedProgram);
+    std::ostringstream output;
+    auto* previousOutput = std::cout.rdbuf(output.rdbuf());
+    try {
+        rift::Interpreter preparedInterpreter;
+        preparedInterpreter.run(movedPreparedProgram);
+        preparedInterpreter.run(movedPreparedProgram);
+    } catch (...) {
+        std::cout.rdbuf(previousOutput);
+        throw;
+    }
+    std::cout.rdbuf(previousOutput);
+    if (output.str() != "120 3 [1, 2]\n120 3 [1, 2]\n") return 2;
 }

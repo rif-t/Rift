@@ -100,6 +100,16 @@ std::string emptyProgram()
     return "func main() {}\n";
 }
 
+std::vector<std::pair<std::string, std::string>> preparedPrograms()
+{
+    return {
+        {"arithmetic and variable access", "func main() { a := 4\nb := 7\nc := a * b + 2 }\n"},
+        {"function calls and recursion", "func sum(n: int) -> int {\nif n == 0 { return 0 }\nreturn n + sum(n - 1)\n}\nfunc main() { answer := sum(8) }\n"},
+        {"loops", "func main() { total := 0\nfor i := 0; i < 8; i++ { total += i } }\n"},
+        {"arrays and COW", "func edit(values: int[]) { values[0] = 9 }\nfunc main() { values := [1, 2, 3]\nedit(values)\ncopy := values }\n"}
+    };
+}
+
 std::string emptyCallProgram()
 {
     return "func noop() {}\nfunc main() { noop() }\n";
@@ -287,6 +297,37 @@ int runBenchmarks()
     measure("no-op prepared interpreter run", 150, [&] {
         for (int i = 0; i < 150; ++i) preparedEmptyInterpreter.run(preparedEmptyProgram);
     });
+    std::vector<Interpreter> interpreters;
+    interpreters.reserve(10000);
+    measure("interpreter construction and destruction", 10000, [&] {
+        for (int i = 0; i < 10000; ++i) interpreters.emplace_back();
+        interpreters.clear();
+    });
+    for (const auto& [label, source] : preparedPrograms()) {
+        const Program program = parseSource(source);
+        const auto prepared = prepareProgram(parseSource(source));
+        measure("preparation validation (" + label + ")", 100, [&] {
+            for (int i = 0; i < 100; ++i) (void)validateProgram(program);
+        });
+        measure("prepared first execution (" + label + ")", 100, [&] {
+            for (int i = 0; i < 100; ++i) { Interpreter interpreter; interpreter.run(prepared); }
+        });
+        Interpreter subsequentRuns;
+        subsequentRuns.run(prepared);
+        measure("prepared subsequent execution (" + label + ")", 100, [&] {
+            for (int i = 0; i < 100; ++i) subsequentRuns.run(prepared);
+        });
+        for (const int executions : {1, 2, 5, 10, 100, 1000}) {
+            Interpreter regular;
+            measure("regular " + std::to_string(executions) + " executions (" + label + ")", executions, [&] {
+                for (int i = 0; i < executions; ++i) regular.run(program);
+            });
+            Interpreter preparedInterpreter;
+            measure("prepared " + std::to_string(executions) + " executions (" + label + ")", executions, [&] {
+                for (int i = 0; i < executions; ++i) preparedInterpreter.run(prepared);
+            });
+        }
+    }
     runWorkload("empty function calls (100 calls)", "func noop() {}\nfunc main() { for i := 0; i < 100; i++ { noop() } }\n", 5);
     runWorkload("minimal arithmetic execution", "func main() { value := 1 + 2 }\n", 100);
     runWorkload("arithmetic plus recursion (250 frames)", arithmeticProgram(), 150);
