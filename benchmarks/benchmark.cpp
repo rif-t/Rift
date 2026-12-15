@@ -236,6 +236,20 @@ for i := 0; i < 500; i++ { value = value * 0.999 + 0.125 }
 })";
 }
 
+std::string numericConversionProgram()
+{
+    return R"(func main() {
+single: float = 0.0f
+wide: double = 0.0
+fixed: decimal = 0.0m
+for i := 0; i < 100; i++ {
+single += i
+wide += i
+fixed += i
+}
+})";
+}
+
 std::string stringBuildingProgram()
 {
     return R"(func main() {
@@ -394,6 +408,7 @@ int runBenchmarks()
     runWorkload("end-to-end recursion (250 calls)", recursionProgram(), 5);
     runWorkload("end-to-end nested integer loops (80 x 80)", nestedIntegerLoopsProgram(), 3);
     runWorkload("end-to-end double math (500 iterations)", doubleMathProgram(), 5);
+    runWorkload("end-to-end integer to float/double/decimal conversions (100 iterations)", numericConversionProgram(), 5);
     runWorkload("end-to-end string building (300 appends)", stringBuildingProgram(), 3);
     runWorkload("end-to-end int32 array fill, sum, and sort (128 items)", int32ArrayProgram(), 3);
     runWorkload("local reads and writes (10000 iterations)", localAccessProgram(), 3);

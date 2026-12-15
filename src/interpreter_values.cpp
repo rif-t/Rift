@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <limits>
 #include <cmath>
+#include <bit>
 #include <sstream>
 #include <stdexcept>
 
@@ -12,6 +13,63 @@ namespace {
 unsigned effectiveWidth(const WideInteger& value)
 {
     return value.bitWidth ? value.bitWidth : 32;
+}
+
+bool anyMagnitudeBitsBelow(UInt128 value, unsigned count)
+{
+    if (count == 0) return false;
+    if (count < 64) return (value.low & ((UINT64_C(1) << count) - 1)) != 0;
+    if (count == 64) return value.low != 0;
+    const unsigned highBits = count - 64;
+    const std::uint64_t highMask = highBits == 64 ? UINT64_MAX : (UINT64_C(1) << highBits) - 1;
+    return value.low != 0 || (value.high & highMask) != 0;
+}
+
+bool magnitudeBit(UInt128 value, unsigned bit)
+{
+    return bit < 64 ? ((value.low >> bit) & 1) != 0 : ((value.high >> (bit - 64)) & 1) != 0;
+}
+
+template <class Float>
+Float wideIntegerToFloat(const WideInteger& value)
+{
+    const UInt128 magnitude = value.magnitude;
+    if (magnitude == UInt128{}) return Float{};
+    constexpr unsigned precision = std::numeric_limits<Float>::digits;
+    if constexpr (precision > 64) {
+        Float result = std::ldexp(static_cast<Float>(magnitude.high), 64) + static_cast<Float>(magnitude.low);
+        return value.negative ? -result : result;
+    } else {
+        const unsigned bits = magnitude.high
+            ? 128 - std::countl_zero(magnitude.high)
+            : 64 - std::countl_zero(magnitude.low);
+        unsigned shift = bits > precision ? bits - precision : 0;
+        std::uint64_t significand;
+        if (shift == 0) significand = magnitude.low;
+        else if (shift < 64) significand = (magnitude.high << (64 - shift)) | (magnitude.low >> shift);
+        else significand = magnitude.high >> (shift - 64);
+
+        if (shift && magnitudeBit(magnitude, shift - 1) &&
+            (anyMagnitudeBitsBelow(magnitude, shift - 1) || (significand & 1))) {
+            ++significand;
+            if constexpr (precision == 64) {
+                if (significand == 0) { significand = UINT64_C(1) << 63; ++shift; }
+            } else if (significand == (UINT64_C(1) << precision)) {
+                significand >>= 1;
+                ++shift;
+            }
+        }
+
+        Float result = std::ldexp(static_cast<Float>(significand), static_cast<int>(shift));
+        return value.negative ? -result : result;
+    }
+}
+
+Decimal wideIntegerToDecimal(const WideInteger& value)
+{
+    // Preserve Decimal::parse's current overflow behavior for multi-limb values.
+    if (value.magnitude.high) return Decimal::parse(value.toString());
+    return {value.magnitude, value.negative && !(value.magnitude == UInt128{}), 0};
 }
 
 void checkIntegerWidth(const WideInteger& value)
@@ -156,7 +214,7 @@ RuntimeValue applyNumericArithmetic(Operator operation, const RuntimeValue& left
 
     auto asDecimal = [](const RuntimeValue& value) {
         if (const auto* d = std::get_if<Decimal>(&value)) return *d;
-        if (const auto* i = std::get_if<WideInteger>(&value)) return Decimal::parse(i->toString());
+        if (const auto* i = std::get_if<WideInteger>(&value)) return wideIntegerToDecimal(*i);
         if (const auto* f = std::get_if<float>(&value)) return Decimal::fromFloat(*f);
         return Decimal::fromDouble(std::get<double>(value));
     };
@@ -166,12 +224,12 @@ RuntimeValue applyNumericArithmetic(Operator operation, const RuntimeValue& left
     auto asDouble = [](const RuntimeValue& value) {
         if (const auto* d = std::get_if<double>(&value)) return *d;
         if (const auto* f = std::get_if<float>(&value)) return static_cast<double>(*f);
-        if (const auto* i = std::get_if<WideInteger>(&value)) return std::stod(i->toString());
+        if (const auto* i = std::get_if<WideInteger>(&value)) return wideIntegerToFloat<double>(*i);
         throw std::runtime_error("Invalid floating-point operand");
     };
     if (!useDouble) {
-        const float a = leftFloat ? *leftFloat : static_cast<float>(std::stold(leftInteger->toString()));
-        const float b = rightFloat ? *rightFloat : static_cast<float>(std::stold(rightInteger->toString()));
+        const float a = leftFloat ? *leftFloat : static_cast<float>(wideIntegerToFloat<long double>(*leftInteger));
+        const float b = rightFloat ? *rightFloat : static_cast<float>(wideIntegerToFloat<long double>(*rightInteger));
         float result;
         if (operation == Operator::Add) result = a + b;
         else if (operation == Operator::Subtract) result = a - b;
@@ -212,7 +270,7 @@ bool compareValues(const RuntimeValue& left, const RuntimeValue& right, Operator
     if (isNumeric(left) && isNumeric(right) && (std::holds_alternative<Decimal>(left) || std::holds_alternative<Decimal>(right))) {
         auto asDecimal = [](const RuntimeValue& v) {
             if (const auto* d = std::get_if<Decimal>(&v)) return *d;
-            if (const auto* i = std::get_if<WideInteger>(&v)) return Decimal::parse(i->toString());
+            if (const auto* i = std::get_if<WideInteger>(&v)) return wideIntegerToDecimal(*i);
             if (const auto* f = std::get_if<float>(&v)) return Decimal::fromFloat(*f);
             return Decimal::fromDouble(std::get<double>(v));
         };
@@ -221,7 +279,7 @@ bool compareValues(const RuntimeValue& left, const RuntimeValue& right, Operator
         auto asDouble = [](const RuntimeValue& v) {
             if (const auto* d = std::get_if<double>(&v)) return *d;
             if (const auto* f = std::get_if<float>(&v)) return static_cast<double>(*f);
-            return std::stod(std::get<WideInteger>(v).toString());
+            return wideIntegerToFloat<double>(std::get<WideInteger>(v));
         };
         const double a = asDouble(left), b = asDouble(right);
         order = a == b ? 0 : (a < b ? -1 : 1);
@@ -279,7 +337,7 @@ RuntimeValue validateValue(RuntimeValue value, const std::string& type, const st
         if (!numeric) throw std::runtime_error("Value for '" + name + "' must be numeric");
         if (type == "float") {
             float converted;
-            if (const auto* i = std::get_if<WideInteger>(&value)) converted = static_cast<float>(std::stold(i->toString()));
+            if (const auto* i = std::get_if<WideInteger>(&value)) converted = static_cast<float>(wideIntegerToFloat<long double>(*i));
             else if (const auto* f = std::get_if<float>(&value)) converted = *f;
             else if (const auto* d = std::get_if<double>(&value)) converted = static_cast<float>(*d);
             else converted = static_cast<float>(std::get<Decimal>(value).toLongDouble());
@@ -288,7 +346,7 @@ RuntimeValue validateValue(RuntimeValue value, const std::string& type, const st
         }
         if (type == "double") {
             double converted;
-            if (const auto* i = std::get_if<WideInteger>(&value)) converted = std::stod(i->toString());
+            if (const auto* i = std::get_if<WideInteger>(&value)) converted = wideIntegerToFloat<double>(*i);
             else if (const auto* f = std::get_if<float>(&value)) converted = *f;
             else if (const auto* d = std::get_if<double>(&value)) converted = *d;
             else converted = static_cast<double>(std::get<Decimal>(value).toLongDouble());
@@ -296,7 +354,7 @@ RuntimeValue validateValue(RuntimeValue value, const std::string& type, const st
             return converted;
         }
         if (const auto* d = std::get_if<Decimal>(&value)) return *d;
-        if (const auto* i = std::get_if<WideInteger>(&value)) return Decimal::parse(i->toString());
+        if (const auto* i = std::get_if<WideInteger>(&value)) return wideIntegerToDecimal(*i);
         if (const auto* f = std::get_if<float>(&value)) return Decimal::fromFloat(*f);
         return Decimal::fromDouble(std::get<double>(value));
     }

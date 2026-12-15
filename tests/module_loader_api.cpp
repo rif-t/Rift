@@ -3,13 +3,18 @@
 #include "rift/module_loader.h"
 #include "rift/parser.h"
 #include "rift/semantic_analysis.h"
+#include "../src/interpreter_internal.h"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
+#include <cmath>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 int main(int argc, char* argv[])
 {
@@ -79,4 +84,70 @@ if value < 8 && !false { value = value ^ 2 }
         return 3;
     const auto legacyDecimal = rift::decimalArithmetic("+", rift::Decimal::parse("1.2"), rift::Decimal::parse("0.3"));
     if (legacyDecimal.toString() != "1.5") return 4;
+
+    std::vector<rift::WideInteger> conversionValues = {
+        {{0, 0}, false, false, 128},
+        {{0, 1}, false, false, 128},
+        {{0, 1}, true, false, 128},
+        {{0, UINT64_C(9007199254740993)}, false, false, 128},
+        {{0, UINT64_C(9007199254740995)}, false, false, 128},
+        {{0, UINT64_C(18446744073709551615)}, false, true, 128},
+        {{0, 0}, false, true, 128},
+        {{1, 0}, false, true, 128},
+        {{(UINT64_C(1) << 63) - 1, UINT64_MAX}, false, false, 128},
+        {{UINT64_C(1) << 63, 0}, true, false, 128},
+        {{UINT64_MAX, UINT64_MAX}, false, true, 128},
+        {{UINT64_C(1) << 63, 0}, true, false, 128},
+        {{0, (UINT64_C(1) << 24) + 1}, false, false, 32},
+        {{0, (UINT64_C(1) << 24) + 3}, false, false, 32}
+    };
+    std::mt19937_64 random(UINT64_C(0x726966742d6e756d));
+    for (int i = 0; i < 256; ++i)
+        conversionValues.push_back({{random(), random()}, (i & 1) != 0, (i % 3) == 0, 128});
+    for (const auto& integer : conversionValues) {
+        const auto text = integer.toString();
+        const double expectedDouble = std::stod(text);
+        const float expectedFloat = static_cast<float>(std::stold(text));
+        const auto convertedDouble = rift::runtime::validateValue(integer, "double", "conversion");
+        if (std::bit_cast<std::uint64_t>(std::get<double>(convertedDouble)) != std::bit_cast<std::uint64_t>(expectedDouble))
+            return 5;
+        if (std::isfinite(expectedFloat)) {
+            const auto convertedFloat = rift::runtime::validateValue(integer, "float", "conversion");
+            if (std::bit_cast<std::uint32_t>(std::get<float>(convertedFloat)) != std::bit_cast<std::uint32_t>(expectedFloat)) return 5;
+        } else {
+            std::string error;
+            try { (void)rift::runtime::validateValue(integer, "float", "conversion"); }
+            catch (const std::runtime_error& exception) { error = exception.what(); }
+            if (error != "Value for 'conversion' is outside the range of float") return 5;
+        }
+        const auto arithmeticDouble = rift::runtime::applyNumericArithmetic(
+            rift::Operator::Add, rift::RuntimeValue{integer}, rift::RuntimeValue{0.0});
+        if (std::bit_cast<std::uint64_t>(std::get<double>(arithmeticDouble)) != std::bit_cast<std::uint64_t>(expectedDouble))
+            return 6;
+        if (std::isfinite(expectedFloat)) {
+            const auto arithmeticFloat = rift::runtime::applyNumericArithmetic(
+                rift::Operator::Add, rift::RuntimeValue{integer}, rift::RuntimeValue{0.0f});
+            if (std::bit_cast<std::uint32_t>(std::get<float>(arithmeticFloat)) != std::bit_cast<std::uint32_t>(expectedFloat)) return 6;
+        } else {
+            std::string error;
+            try {
+                (void)rift::runtime::applyNumericArithmetic(
+                    rift::Operator::Add, rift::RuntimeValue{integer}, rift::RuntimeValue{0.0f});
+            } catch (const std::runtime_error& exception) { error = exception.what(); }
+            if (error != "Floating-point overflow") return 6;
+        }
+
+        std::string expectedDecimal, actualDecimal;
+        try { expectedDecimal = rift::Decimal::parse(text).toString(); }
+        catch (const std::runtime_error& error) { expectedDecimal = error.what(); }
+        try { actualDecimal = std::get<rift::Decimal>(rift::runtime::validateValue(integer, "decimal", "conversion")).toString(); }
+        catch (const std::runtime_error& error) { actualDecimal = error.what(); }
+        if (actualDecimal != expectedDecimal) return 7;
+        std::string arithmeticDecimal;
+        try {
+            arithmeticDecimal = std::get<rift::Decimal>(rift::runtime::applyNumericArithmetic(
+                rift::Operator::Add, rift::RuntimeValue{integer}, rift::RuntimeValue{rift::Decimal{}})).toString();
+        } catch (const std::runtime_error& error) { arithmeticDecimal = error.what(); }
+        if (arithmeticDecimal != expectedDecimal) return 8;
+    }
 }
