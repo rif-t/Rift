@@ -443,6 +443,23 @@ func main() {
     measure("prepared loop control calls (100 loops)", 5, [&] {
         for (int i = 0; i < 5; ++i) loopControlCallInterpreter.run(preparedLoopControlCalls);
     });
+    const std::string loopMemberProgram = R"(func main() {
+    total := 0
+    outer : for i := 0; i < 10; i++ {
+        loop.limit = 10
+        for j := 0; j < 10; j++ {
+            loop.limit = 10
+            total += outer.iteration + loop.iteration
+            if loop.iteration == loop.limit { loop.break }
+        }
+    }
+})";
+    runWorkload("end-to-end loop member identifiers (100 loops)", loopMemberProgram, 5);
+    const auto preparedLoopMembers = prepareProgram(parseSource(loopMemberProgram));
+    Interpreter loopMemberInterpreter;
+    measure("prepared loop member identifiers (100 loops)", 5, [&] {
+        for (int i = 0; i < 5; ++i) loopMemberInterpreter.run(preparedLoopMembers);
+    });
     const std::string appendProgram = R"(func main() {
     values: int32[] = []
     for i := 0; i < 300; i++ { values.append(i) }

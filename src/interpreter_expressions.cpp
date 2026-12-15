@@ -181,25 +181,26 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
     }
     case Expression::Type::Identifier: {
         const auto dot = expression.name.rfind('.');
-        if (dot != std::string::npos) {
-            const std::string target = expression.name.substr(0, dot);
-            const std::string member = expression.name.substr(dot + 1);
+        const FastCall loopMember = dot != std::string::npos ? fastCallOf(expression) : FastCall::None;
+        if (isLoopMember(loopMember)) {
+            const std::string_view target(expression.name.data(), dot);
+            const std::string_view member = loopMemberName(loopMember);
             auto state = loopStates_.rbegin();
             if (target == "loop") {
-                if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop." + member + "'");
-            } else if (member == "iteration" || member == "limit" || member == "break" || member == "continue" || member == "restart") {
-                while (state != loopStates_.rend() && state->name != target) ++state;
-                if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + target + "'");
+                if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop." + std::string(member) + "'");
+            } else {
+                while (state != loopStates_.rend() && std::string_view(state->name) != target) ++state;
+                if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + std::string(target) + "'");
             }
-            if (member == "iteration") return WideInteger{UInt128{0, state->iterations}, false, true, 64};
-            if (member == "limit") {
+            if (loopMember == FastCall::LoopIteration) return WideInteger{UInt128{0, state->iterations}, false, true, 64};
+            if (loopMember == FastCall::LoopLimit) {
                 if (!state->limit) throw std::runtime_error("Loop has no iteration limit");
                 return WideInteger{UInt128{0, *state->limit}, false, true, 64};
             }
-            const std::string signalTarget = target == "loop" ? "" : target;
-            if (member == "break") { flow_.type = ExecutionFlow::Type::Break; flow_.target = signalTarget; return std::monostate{}; }
-            if (member == "continue") { flow_.type = ExecutionFlow::Type::Continue; flow_.target = signalTarget; return std::monostate{}; }
-            if (member == "restart") {
+            const std::string signalTarget = target == "loop" ? "" : std::string(target);
+            if (loopMember == FastCall::LoopBreak) { flow_.type = ExecutionFlow::Type::Break; flow_.target = signalTarget; return std::monostate{}; }
+            if (loopMember == FastCall::LoopContinue) { flow_.type = ExecutionFlow::Type::Continue; flow_.target = signalTarget; return std::monostate{}; }
+            if (loopMember == FastCall::LoopRestart) {
                 if (!state->supportsRestartSkip) throw std::runtime_error("restart is only available for for loops");
                 flow_.type = ExecutionFlow::Type::Restart;
                 flow_.target = signalTarget;
@@ -233,26 +234,26 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             if (!array || !*array) throw std::runtime_error("length requires an array");
             return WideInteger{UInt128{0, (*array)->elements.size()}, false, false};
         }
-        if (expression.left->type == Expression::Type::Identifier &&
-            (expression.name == "iteration" || expression.name == "limit" || expression.name == "break" || expression.name == "continue" || expression.name == "restart")) {
+        const FastCall loopMember = fastCallOf(expression);
+        if (expression.left->type == Expression::Type::Identifier && isLoopMember(loopMember)) {
             const std::string& target = expression.left->name;
-            const std::string& member = expression.name;
+            const std::string_view member = loopMemberName(loopMember);
             auto state = loopStates_.rbegin();
             if (target == "loop") {
-                if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop." + member + "'");
+                if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop." + std::string(member) + "'");
             } else {
                 while (state != loopStates_.rend() && state->name != target) ++state;
                 if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + target + "'");
             }
-            if (member == "iteration") return WideInteger{UInt128{0, state->iterations}, false, true, 64};
-            if (member == "limit") {
+            if (loopMember == FastCall::LoopIteration) return WideInteger{UInt128{0, state->iterations}, false, true, 64};
+            if (loopMember == FastCall::LoopLimit) {
                 if (!state->limit) throw std::runtime_error("Loop has no iteration limit");
                 return WideInteger{UInt128{0, *state->limit}, false, true, 64};
             }
             const std::string signalTarget = target == "loop" ? "" : target;
-            if (member == "break") { flow_.type = ExecutionFlow::Type::Break; flow_.target = signalTarget; return std::monostate{}; }
-            if (member == "continue") { flow_.type = ExecutionFlow::Type::Continue; flow_.target = signalTarget; return std::monostate{}; }
-            if (member == "restart") {
+            if (loopMember == FastCall::LoopBreak) { flow_.type = ExecutionFlow::Type::Break; flow_.target = signalTarget; return std::monostate{}; }
+            if (loopMember == FastCall::LoopContinue) { flow_.type = ExecutionFlow::Type::Continue; flow_.target = signalTarget; return std::monostate{}; }
+            if (loopMember == FastCall::LoopRestart) {
                 if (!state->supportsRestartSkip) throw std::runtime_error("restart is only available for for loops");
                 flow_.type = ExecutionFlow::Type::Restart;
                 flow_.target = signalTarget;

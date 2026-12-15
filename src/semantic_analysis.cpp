@@ -236,10 +236,15 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
     case Expression::Type::Member: {
         if (e.left->type == Expression::Type::Identifier &&
             (e.name == "iteration" || e.name == "limit" || e.name == "break" || e.name == "continue" || e.name == "restart")) {
-            if (e.name == "iteration" || e.name == "limit") { requireLoopTarget(e.left->name, loopStack); return "uint64"; }
+            if (e.name == "iteration" || e.name == "limit") {
+                requireLoopTarget(e.left->name, loopStack);
+                setFastCall(e, e.name == "iteration" ? FastCall::LoopIteration : FastCall::LoopLimit);
+                return "uint64";
+            }
             if (e.name == "break" || e.name == "continue" || e.name == "restart") {
                 const auto& loop = requireLoopTarget(e.left->name, loopStack);
                 if (e.name == "restart" && !loop.supportsRestartSkip) throw std::runtime_error("restart is only available for for loops");
+                setFastCall(e, e.name == "break" ? FastCall::LoopBreak : e.name == "continue" ? FastCall::LoopContinue : FastCall::LoopRestart);
                 return "void";
             }
         }
@@ -253,12 +258,14 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
             const std::string member = e.name.substr(dot + 1);
             if (member == "iteration" || member == "limit") {
                 requireLoopTarget(target, loopStack);
+                setFastCall(e, member == "iteration" ? FastCall::LoopIteration : FastCall::LoopLimit);
                 return "uint64";
             }
             if (member == "break" || member == "continue" || member == "restart") {
                 const auto& loop = requireLoopTarget(target, loopStack);
                 if (member == "restart" && !loop.supportsRestartSkip)
                     throw std::runtime_error("restart is only available for for loops");
+                setFastCall(e, member == "break" ? FastCall::LoopBreak : member == "continue" ? FastCall::LoopContinue : FastCall::LoopRestart);
                 return "void";
             }
         }
@@ -368,7 +375,8 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
 std::string expressionType(const Expression& e, Types& scopes, const Functions& functions, const Program& program, const LoopStack& loopStack)
 {
     try {
-        if (e.type == Expression::Type::Call) setFastCall(e, FastCall::None);
+        if (e.type == Expression::Type::Call || e.type == Expression::Type::Identifier || e.type == Expression::Type::Member)
+            setFastCall(e, FastCall::None);
         auto type = inferExpressionType(e, scopes, functions, program, loopStack);
         activeAnalysis->expressions[&e].resolvedType = type;
         return type;

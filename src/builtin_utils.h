@@ -79,6 +79,24 @@ inline bool isTypeOfBuiltin(FastCall call)
     return call == FastCall::TypeOf || call == FastCall::Typeof;
 }
 
+inline bool isLoopMember(FastCall call)
+{
+    return call == FastCall::LoopIteration || call == FastCall::LoopLimit || call == FastCall::LoopBreak ||
+        call == FastCall::LoopContinue || call == FastCall::LoopRestart;
+}
+
+inline std::string_view loopMemberName(FastCall call)
+{
+    switch (call) {
+    case FastCall::LoopIteration: return "iteration";
+    case FastCall::LoopLimit: return "limit";
+    case FastCall::LoopBreak: return "break";
+    case FastCall::LoopContinue: return "continue";
+    case FastCall::LoopRestart: return "restart";
+    default: return {};
+    }
+}
+
 inline FastCall fastCallOf(const Expression& expression)
 {
     return std::atomic_ref<FastCall>(expression.fastCall).load(std::memory_order_relaxed);
