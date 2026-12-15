@@ -107,4 +107,14 @@ inline void setFastCall(const Expression& expression, FastCall call)
     std::atomic_ref<FastCall>(expression.fastCall).store(call, std::memory_order_relaxed);
 }
 
+inline const Function* fastFunctionOf(const Expression& expression)
+{
+    return std::atomic_ref<const Function*>(expression.fastFunction).load(std::memory_order_relaxed);
+}
+
+inline void setFastFunction(const Expression& expression, const Function* function)
+{
+    std::atomic_ref<const Function*>(expression.fastFunction).store(function, std::memory_order_relaxed);
+}
+
 }

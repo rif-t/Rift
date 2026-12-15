@@ -366,6 +366,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
         if (candidates.empty()) throw std::runtime_error("Undefined function: " + e.name);
         const Function* f = selectOverload(e.name, candidates, argumentTypes);
         activeAnalysis->expressions[&e].resolvedFunction = f;
+        setFastFunction(e, f);
         return f->returnType.empty() ? "void" : f->returnType;
     }
     }
@@ -375,6 +376,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
 std::string expressionType(const Expression& e, Types& scopes, const Functions& functions, const Program& program, const LoopStack& loopStack)
 {
     try {
+        if (e.type == Expression::Type::Call) setFastFunction(e, nullptr);
         if (e.type == Expression::Type::Call || e.type == Expression::Type::Identifier || e.type == Expression::Type::Member)
             setFastCall(e, FastCall::None);
         auto type = inferExpressionType(e, scopes, functions, program, loopStack);

@@ -82,6 +82,7 @@ struct Expression
     Type type;
     Operator fastOperation = Operator::None;
     alignas(std::atomic_ref<FastCall>::required_alignment) mutable FastCall fastCall = FastCall::None;
+    alignas(std::atomic_ref<const Function*>::required_alignment) mutable const Function* fastFunction = nullptr;
     SourceSpan source;
 
     RuntimeValue value = WideInteger{};
