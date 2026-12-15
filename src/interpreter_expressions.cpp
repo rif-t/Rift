@@ -376,7 +376,8 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             if ((builtinName == "type_of" || builtinName == "typeof") && expression.arguments.size() == 1 &&
                 expression.arguments[0]->type == Expression::Type::TypeName)
                 return expression.arguments[0]->name;
-            std::vector<RuntimeValue> arguments;
+            ArgumentBufferGuard argumentGuard{*this};
+            auto& arguments = argumentGuard.values;
             arguments.reserve(expression.arguments.size());
             const bool inspectVariableType = (builtinName == "size_of" || builtinName == "sizeof" || builtinName == "type_of" || builtinName == "typeof") &&
                 expression.arguments.size() == 1 &&
@@ -405,7 +406,8 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             RuntimeValue result = typeBuiltin(builtinName, arguments);
             return result;
         }
-        std::vector<RuntimeValue> arguments;
+        ArgumentBufferGuard argumentGuard{*this};
+        auto& arguments = argumentGuard.values;
         arguments.reserve(expression.arguments.size());
         for (const auto& argument : expression.arguments) {
             arguments.push_back(evaluate(*argument));

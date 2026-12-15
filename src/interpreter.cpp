@@ -200,7 +200,8 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
             value = validateValue(std::move(value), variable.type, statement.name);
             variable.value = std::move(value);
         } else if (statement.type == Statement::Type::Print) {
-            std::vector<RuntimeValue> values;
+            ArgumentBufferGuard argumentGuard{*this};
+            auto& values = argumentGuard.values;
             values.reserve(statement.arguments.size());
             for (const auto& argument : statement.arguments) {
                 values.push_back(evaluate(*argument));

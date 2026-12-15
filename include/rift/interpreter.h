@@ -43,8 +43,27 @@ private:
         Interpreter& interpreter;
         ~CallFrameGuard() { interpreter.callFrames_[--interpreter.callDepth_]->locals.clear(); }
     };
+    std::vector<RuntimeValue>& acquireArgumentBuffer()
+    {
+        if (argumentDepth_ == argumentBuffers_.size())
+            argumentBuffers_.push_back(std::make_unique<std::vector<RuntimeValue>>());
+        return *argumentBuffers_[argumentDepth_++];
+    }
+    struct ArgumentBufferGuard {
+        Interpreter& interpreter;
+        std::vector<RuntimeValue>& values;
+        explicit ArgumentBufferGuard(Interpreter& owner)
+            : interpreter(owner), values(owner.acquireArgumentBuffer()) {}
+        ~ArgumentBufferGuard()
+        {
+            values.clear();
+            --interpreter.argumentDepth_;
+        }
+    };
     std::vector<std::unique_ptr<CallFrame>> callFrames_;
     std::size_t callDepth_ = 0;
+    std::vector<std::unique_ptr<std::vector<RuntimeValue>>> argumentBuffers_;
+    std::size_t argumentDepth_ = 0;
     std::vector<std::string> usingNamespaces_;
     std::vector<LoopState> loopStates_;
     const AnalysisResult* analysis_ = nullptr;

@@ -233,6 +233,17 @@ func main() {
 }
 ]=] 0 "42 3\n")
 
+run_rift_case(nested_argument_buffer_reuse [=[using std
+using std.types
+func add(first: int, second: int) -> int { return first + second }
+func sum8(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int {
+    return a + b + c + d + e + f + g + h
+}
+func main() {
+    println("{} {} {}", sum8(add(1, 2), 3, 4, 5, 6, 7, 8, 9), type_of(add(10, 11)), sum8(9, 8, 7, 6, 5, 4, 3, add(1, 2)))
+}
+]=] 0 "45 int32 45\n")
+
 run_rift_case(for_loop_counting [=[using std
 func main() {
     total := 0
