@@ -409,7 +409,7 @@ RuntimeValue validateValue(RuntimeValue value, const std::string& type, const st
     if (!integerFitsType(integer, type)) throw std::runtime_error("Value for '" + name + "' is outside the range of " + type);
     integer.isUnsigned = isUnsigned;
     const std::string canonicalType = type == "int" ? "int32" : type;
-    integer.bitWidth = static_cast<std::uint8_t>(std::stoi(canonicalType.substr(isUnsigned ? 4 : 3)));
+    integer.bitWidth = static_cast<std::uint8_t>(detail::integerTypeWidth(canonicalType, isUnsigned));
     return integer;
 }
 

@@ -6,6 +6,7 @@
 #include <charconv>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #if defined(_MSC_VER) && defined(_M_X64)
 #include <intrin.h>
@@ -183,12 +184,25 @@ struct WideInteger
     std::string toBase(unsigned base, bool uppercase = false) const { return (negative && !(magnitude == UInt128{}) ? "-" : "") + magnitude.toBase(base, uppercase); }
 };
 
+namespace detail {
+inline unsigned integerTypeWidth(std::string_view type, bool isUnsigned)
+{
+    const std::string_view suffix = type.substr(isUnsigned ? 4 : 3);
+    if (suffix == "8") return 8;
+    if (suffix == "16") return 16;
+    if (suffix == "32") return 32;
+    if (suffix == "64") return 64;
+    if (suffix == "128") return 128;
+    return static_cast<unsigned>(std::stoi(std::string(suffix)));
+}
+}
+
 inline bool integerFitsType(const WideInteger& value, const std::string& type)
 {
     if (type == "int") return integerFitsType(value, "int32");
     if (type == "bool") return false;
     const bool isUnsigned = type.starts_with("uint");
-    const int bits = std::stoi(type.substr(isUnsigned ? 4 : 3));
+    const unsigned bits = detail::integerTypeWidth(type, isUnsigned);
     if (value.negative && isUnsigned) return false;
     UInt128 limit{};
     if (bits == 128) {
