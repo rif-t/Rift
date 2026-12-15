@@ -209,6 +209,60 @@ std::string integerProgram(const std::string& type)
     return "func main() { value: " + type + " = 1\nfor i := 0; i < 10000; i++ { value += i * 3 }\n}";
 }
 
+std::string recursionProgram()
+{
+    return R"(func descend(n: int) -> int {
+if n == 0 { return 0 }
+return descend(n - 1)
+}
+func main() { descend(250) })";
+}
+
+std::string nestedIntegerLoopsProgram()
+{
+    return R"(func main() {
+total := 0
+for i := 0; i < 80; i++ {
+for j := 0; j < 80; j++ { total += i * j }
+}
+})";
+}
+
+std::string doubleMathProgram()
+{
+    return R"(func main() {
+value: double = 1.25
+for i := 0; i < 500; i++ { value = value * 0.999 + 0.125 }
+})";
+}
+
+std::string stringBuildingProgram()
+{
+    return R"(func main() {
+value: string = ""
+for i := 0; i < 300; i++ { value += "rift" }
+})";
+}
+
+std::string int32ArrayProgram()
+{
+    return R"(func main() {
+values: int32[] = []
+for i := 0; i < 128; i++ { values.append((i * 37) % 128) }
+total: int32 = 0
+for i := 0; i < values.length; i++ { total += values[i] }
+for i := 0; i < values.length; i++ {
+for j := i + 1; j < values.length; j++ {
+if values[j] < values[i] {
+temp := values[i]
+values[i] = values[j]
+values[j] = temp
+}
+}
+}
+})";
+}
+
 std::string manyVariablesProgram(int count = 200)
 {
     std::string source = "func main() {\n";
@@ -337,6 +391,11 @@ int runBenchmarks()
     runWorkload("scope and variable lookup (250 frames)", lookupProgram(), 150);
     runWorkload("string concatenation (150 steps)", stringProgram(), 100);
     runWorkload("nested expressions (100 levels)", nestedExpressionProgram(), 300);
+    runWorkload("end-to-end recursion (250 calls)", recursionProgram(), 5);
+    runWorkload("end-to-end nested integer loops (80 x 80)", nestedIntegerLoopsProgram(), 3);
+    runWorkload("end-to-end double math (500 iterations)", doubleMathProgram(), 5);
+    runWorkload("end-to-end string building (300 appends)", stringBuildingProgram(), 3);
+    runWorkload("end-to-end int32 array fill, sum, and sort (128 items)", int32ArrayProgram(), 3);
     runWorkload("local reads and writes (10000 iterations)", localAccessProgram(), 3);
     runWorkload("nested shadowed scopes", shadowingProgram(), 100);
     runWorkload("loop control and returns (1000 iterations)", controlFlowProgram(), 5);

@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 
+get_property(RIFT_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT RIFT_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 project(Rift
     VERSION 0.3.0
     LANGUAGES CXX
@@ -73,6 +78,17 @@ install(FILES
 
 add_executable(rift src/main.cpp)
 target_link_libraries(rift PRIVATE rift_core)
+
+option(RIFT_ENABLE_LTO "Enable link-time optimization when supported" OFF)
+if(RIFT_ENABLE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT RIFT_IPO_SUPPORTED OUTPUT RIFT_IPO_ERROR LANGUAGES CXX)
+    if(RIFT_IPO_SUPPORTED)
+        set_property(TARGET rift_core rift PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    else()
+        message(STATUS "Rift LTO is unavailable: ${RIFT_IPO_ERROR}")
+    endif()
+endif()
 
 enable_testing()
 function(add_rift_test category)
