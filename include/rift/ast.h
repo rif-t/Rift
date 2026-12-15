@@ -83,6 +83,7 @@ struct Expression
     Operator fastOperation = Operator::None;
     alignas(std::atomic_ref<FastCall>::required_alignment) mutable FastCall fastCall = FastCall::None;
     alignas(std::atomic_ref<const Function*>::required_alignment) mutable const Function* fastFunction = nullptr;
+    alignas(std::atomic_ref<std::size_t>::required_alignment) mutable std::size_t fastLocalSlot = static_cast<std::size_t>(-1);
     SourceSpan source;
 
     RuntimeValue value = WideInteger{};

@@ -272,6 +272,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
         for (auto s = scopes.rbegin(); s != scopes.rend(); ++s)
             if (auto it = s->find(e.name); it != s->end()) {
                 activeAnalysis->expressions[&e].localSlot = it->second.slot;
+                setFastLocalSlot(e, it->second.slot);
                 return it->second.type;
             }
         throw std::runtime_error("Undefined variable: " + e.name);
@@ -377,6 +378,7 @@ std::string expressionType(const Expression& e, Types& scopes, const Functions& 
 {
     try {
         if (e.type == Expression::Type::Call) setFastFunction(e, nullptr);
+        if (e.type == Expression::Type::Identifier) setFastLocalSlot(e, static_cast<std::size_t>(-1));
         if (e.type == Expression::Type::Call || e.type == Expression::Type::Identifier || e.type == Expression::Type::Member)
             setFastCall(e, FastCall::None);
         auto type = inferExpressionType(e, scopes, functions, program, loopStack);

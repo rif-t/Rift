@@ -117,4 +117,14 @@ inline void setFastFunction(const Expression& expression, const Function* functi
     std::atomic_ref<const Function*>(expression.fastFunction).store(function, std::memory_order_relaxed);
 }
 
+inline std::size_t fastLocalSlotOf(const Expression& expression)
+{
+    return std::atomic_ref<std::size_t>(expression.fastLocalSlot).load(std::memory_order_relaxed);
+}
+
+inline void setFastLocalSlot(const Expression& expression, std::size_t slot)
+{
+    std::atomic_ref<std::size_t>(expression.fastLocalSlot).store(slot, std::memory_order_relaxed);
+}
+
 }

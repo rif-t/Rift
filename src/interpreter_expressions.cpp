@@ -207,7 +207,7 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
                 return std::monostate{};
             }
         }
-        const auto slot = analysis_->expressions.at(&expression).localSlot;
+        const auto slot = fastLocalSlotOf(expression);
         if (slot == static_cast<std::size_t>(-1)) throw std::runtime_error("Undefined variable: " + expression.name);
         if (std::holds_alternative<std::monostate>(locals()[slot].value)) throw std::runtime_error("Variable used before initialization: " + expression.name);
         return cloneValue(locals()[slot].value);
@@ -328,7 +328,7 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
         if (fastCall == FastCall::Append) {
             if (!expression.left || expression.left->type != Expression::Type::Identifier || expression.arguments.size() != 1)
                 throw std::runtime_error("append expects one array variable and one value");
-            const auto slot = analysis_->expressions.at(expression.left.get()).localSlot;
+            const auto slot = fastLocalSlotOf(*expression.left);
             if (slot == static_cast<std::size_t>(-1)) throw std::runtime_error("Undefined array: " + expression.left->name);
             auto& variable = locals()[slot];
             if (variable.isConst) throw std::runtime_error("Cannot mutate const array: " + expression.left->name);
@@ -389,7 +389,7 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             if (inspectVariableType) {
                 const auto& variableName = expression.arguments[0]->name;
                 bool foundVariable = false;
-                const auto slot = analysis_->expressions.at(expression.arguments[0].get()).localSlot;
+                const auto slot = fastLocalSlotOf(*expression.arguments[0]);
                 if (slot != static_cast<std::size_t>(-1)) {
                     const auto& variable = locals()[slot];
                     if (std::holds_alternative<std::monostate>(variable.value))
