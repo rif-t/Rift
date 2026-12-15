@@ -47,10 +47,22 @@ struct UInt128
     static UInt128 multiply(UInt128 a, UInt128 b, bool& overflow)
     {
         if (a.high == 0 && b.high == 0) {
+#if defined(_MSC_VER) && defined(_M_X64)
+            std::uint64_t high = 0;
+            const std::uint64_t low = _umul128(a.low, b.low, &high);
+            overflow = false;
+            return {high, low};
+#elif defined(__SIZEOF_INT128__)
+            using NativeUInt128 = unsigned __int128;
+            const NativeUInt128 product = static_cast<NativeUInt128>(a.low) * b.low;
+            overflow = false;
+            return {static_cast<std::uint64_t>(product >> 64), static_cast<std::uint64_t>(product)};
+#else
             if (b.low == 0 || a.low <= UINT64_MAX / b.low) {
                 overflow = false;
                 return {0, a.low * b.low};
             }
+#endif
         }
         std::uint32_t x[4] = {static_cast<std::uint32_t>(a.low), static_cast<std::uint32_t>(a.low >> 32), static_cast<std::uint32_t>(a.high), static_cast<std::uint32_t>(a.high >> 32)};
         std::uint32_t y[4] = {static_cast<std::uint32_t>(b.low), static_cast<std::uint32_t>(b.low >> 32), static_cast<std::uint32_t>(b.high), static_cast<std::uint32_t>(b.high >> 32)};

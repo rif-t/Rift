@@ -130,6 +130,26 @@ if value < 8 && !false { value = value ^ 2 }
         if (!checkDivision(dividend, wideDivisor)) return 11;
     }
 
+    const auto checkNarrowMultiply = [](std::uint64_t left, std::uint64_t right) {
+        bool overflow = false;
+        const rift::UInt128 product = rift::UInt128::multiply({0, left}, {0, right}, overflow);
+        const bool highLimbExpected = right != 0 && left > UINT64_MAX / right;
+        if (overflow || (product.high != 0) != highLimbExpected || product.low != left * right) return false;
+        if (left == 0) return right == 0 || product == rift::UInt128{};
+        rift::UInt128 remainder{};
+        const rift::UInt128 quotient = rift::UInt128::divide(product, {0, left}, remainder);
+        return quotient == rift::UInt128{0, right} && remainder == rift::UInt128{};
+    };
+    const std::vector<std::pair<std::uint64_t, std::uint64_t>> multiplyEdges = {
+        {0, UINT64_MAX}, {1, UINT64_MAX}, {2, UINT64_MAX},
+        {UINT64_MAX, UINT64_MAX}, {UINT64_C(0xffffffff), UINT64_C(0xffffffff)},
+        {UINT64_C(0x8000000000000000), 1}, {UINT64_C(0x8000000000000000), 2}
+    };
+    for (const auto& [left, right] : multiplyEdges)
+        if (!checkNarrowMultiply(left, right)) return 13;
+    for (int i = 0; i < 1024; ++i)
+        if (!checkNarrowMultiply(random(), random())) return 14;
+
     for (const auto& integer : conversionValues) {
         const auto text = integer.toString();
         const double expectedDouble = std::stod(text);
