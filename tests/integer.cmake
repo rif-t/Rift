@@ -69,12 +69,62 @@ func main() {
 }
 ]=] 0 "6148914691236517205\n0\n18446744065119617025\n")
 
+run_rift_case(scalar_integer_width_boundaries [=[using std
+func main() {
+    min8: int8 = -128
+    min16: int16 = -32768
+    min32: int32 = -2147483648
+    min64: int64 = -9223372036854775808
+    min128: int128 = -170141183460469231731687303715884105728
+    max8: uint8 = 255
+    max16: uint16 = 65535
+    max32: uint32 = 4294967295
+    max64: uint64 = 18446744073709551615
+    max128: uint128 = 340282366920938463463374607431768211455
+    wideLeft: int128 = 4294967296
+    wideRight: int128 = 4294967296
+    println(min8 + 1)
+    println(min16 + 1)
+    println(min32 + 1)
+    println(min64 + 1)
+    println(min128 + 1)
+    println(max8 - 1)
+    println(max16 - 1)
+    println(max32 - 1)
+    println(max64 - 1)
+    println(max128 - 1)
+    println(wideLeft * wideRight)
+    println(min64 < min64 + 1)
+}
+]=] 0 "-127\n-32767\n-2147483647\n-9223372036854775807\n-170141183460469231731687303715884105727\n254\n65534\n4294967294\n18446744073709551614\n340282366920938463463374607431768211454\n18446744073709551616\ntrue\n")
+
 run_rift_case_contains(signed_width_overflow [=[using std
 func main() {
     value: int8 = 127
     println(value + value)
 }
 ]=] 1 "Integer overflow for int8")
+
+run_rift_case_contains(signed_int64_fast_path_overflow [=[using std
+func main() {
+    maximum: int64 = 9223372036854775807
+    println(maximum + 1)
+}
+]=] 1 "Integer overflow for int64")
+
+run_rift_case_contains(unsigned_int64_fast_path_overflow [=[using std
+func main() {
+    maximum: uint64 = 18446744073709551615
+    println(maximum + 1)
+}
+]=] 1 "Integer overflow for uint64")
+
+run_rift_case_contains(signed_int64_multiply_fast_path_overflow [=[using std
+func main() {
+    maximum: int64 = 9223372036854775807
+    println(maximum * 2)
+}
+]=] 1 "Integer overflow for int64")
 
 run_rift_case(signed_subtract_minimum [=[using std
 func main() {

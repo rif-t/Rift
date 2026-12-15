@@ -15,6 +15,80 @@ unsigned effectiveWidth(const WideInteger& value)
     return value.bitWidth ? value.bitWidth : 32;
 }
 
+bool fitsIntegerWidth(const WideInteger& value)
+{
+    const unsigned bits = effectiveWidth(value);
+    UInt128 limit{};
+    if (value.isUnsigned) {
+        if (value.negative) return false;
+        if (bits >= 128) return true;
+        if (bits >= 64) {
+            limit.low = UINT64_MAX;
+            limit.high = bits == 64 ? 0 : (UINT64_C(1) << (bits - 64)) - 1;
+        } else {
+            limit.low = (UINT64_C(1) << bits) - 1;
+        }
+    } else {
+        if (bits > 128) return true;
+        const unsigned highestBit = bits - 1;
+        if (highestBit < 64) {
+            limit.low = (UINT64_C(1) << highestBit) - (value.negative ? 0 : 1);
+        } else {
+            const std::uint64_t signBit = UINT64_C(1) << (highestBit - 64);
+            limit.high = value.negative ? signBit : signBit - 1;
+            limit.low = value.negative ? 0 : UINT64_MAX;
+        }
+    }
+    return !(limit < value.magnitude);
+}
+
+bool add64(std::uint64_t left, std::uint64_t right, std::uint64_t& result)
+{
+#if defined(_MSC_VER) && defined(_M_X64)
+    return _addcarry_u64(0, left, right, &result) != 0;
+#elif defined(__GNUC__) || defined(__clang__)
+    return __builtin_add_overflow(left, right, &result);
+#else
+    result = left + right;
+    return result < left;
+#endif
+}
+
+bool subtract64(std::uint64_t left, std::uint64_t right, std::uint64_t& result)
+{
+#if defined(_MSC_VER) && defined(_M_X64)
+    return _subborrow_u64(0, left, right, &result) != 0;
+#elif defined(__GNUC__) || defined(__clang__)
+    return __builtin_sub_overflow(left, right, &result);
+#else
+    result = left - right;
+    return left < right;
+#endif
+}
+
+UInt128 multiply64(std::uint64_t left, std::uint64_t right)
+{
+#if defined(_MSC_VER) && defined(_M_X64)
+    std::uint64_t high = 0;
+    const std::uint64_t low = _umul128(left, right, &high);
+    return {high, low};
+#elif defined(__GNUC__) || defined(__clang__)
+    std::uint64_t low = 0;
+    if (!__builtin_mul_overflow(left, right, &low)) return {0, low};
+#if defined(__SIZEOF_INT128__)
+    using NativeUInt128 = unsigned __int128;
+    const NativeUInt128 product = static_cast<NativeUInt128>(left) * right;
+    return {static_cast<std::uint64_t>(product >> 64), static_cast<std::uint64_t>(product)};
+#else
+    bool overflow = false;
+    return UInt128::multiply({0, left}, {0, right}, overflow);
+#endif
+#else
+    bool overflow = false;
+    return UInt128::multiply({0, left}, {0, right}, overflow);
+#endif
+}
+
 bool anyMagnitudeBitsBelow(UInt128 value, unsigned count)
 {
     if (count == 0) return false;
@@ -74,8 +148,9 @@ Decimal wideIntegerToDecimal(const WideInteger& value)
 
 void checkIntegerWidth(const WideInteger& value)
 {
+    if (fitsIntegerWidth(value)) return;
     const std::string type = std::string(value.isUnsigned ? "uint" : "int") + std::to_string(effectiveWidth(value));
-    if (!integerFitsType(value, type)) throw std::runtime_error("Integer overflow for " + type);
+    throw std::runtime_error("Integer overflow for " + type);
 }
 }
 
@@ -85,6 +160,22 @@ WideInteger addIntegers(WideInteger a, WideInteger b)
     result.bitWidth = static_cast<std::uint8_t>(std::max(effectiveWidth(a), effectiveWidth(b)));
     result.isUnsigned = a.isUnsigned || b.isUnsigned;
     if (result.isUnsigned && (a.negative || b.negative)) throw std::runtime_error("Cannot mix negative and unsigned integer values");
+    if (a.magnitude.high == 0 && b.magnitude.high == 0) {
+        if (a.negative == b.negative) {
+            std::uint64_t low = 0;
+            const bool carry = add64(a.magnitude.low, b.magnitude.low, low);
+            result.magnitude = {static_cast<std::uint64_t>(carry), low};
+            result.negative = a.negative;
+        } else if (a.magnitude.low < b.magnitude.low) {
+            result.magnitude = {0, b.magnitude.low - a.magnitude.low};
+            result.negative = b.negative;
+        } else {
+            result.magnitude = {0, a.magnitude.low - b.magnitude.low};
+            result.negative = a.negative;
+        }
+        checkIntegerWidth(result);
+        return result;
+    }
     if (a.negative == b.negative) {
         bool overflow = false;
         result.magnitude = UInt128::add(a.magnitude, b.magnitude, overflow);
@@ -112,9 +203,13 @@ WideInteger multiplyIntegers(WideInteger a, WideInteger b)
 {
     WideInteger result;
     result.bitWidth = static_cast<std::uint8_t>(std::max(effectiveWidth(a), effectiveWidth(b)));
-    bool overflow = false;
-    result.magnitude = UInt128::multiply(a.magnitude, b.magnitude, overflow);
-    if (overflow) throw std::runtime_error("128-bit integer overflow");
+    if (a.magnitude.high == 0 && b.magnitude.high == 0) {
+        result.magnitude = multiply64(a.magnitude.low, b.magnitude.low);
+    } else {
+        bool overflow = false;
+        result.magnitude = UInt128::multiply(a.magnitude, b.magnitude, overflow);
+        if (overflow) throw std::runtime_error("128-bit integer overflow");
+    }
     result.negative = a.negative != b.negative;
     result.isUnsigned = a.isUnsigned || b.isUnsigned;
     if (result.isUnsigned && (a.negative || b.negative)) throw std::runtime_error("Cannot mix negative and unsigned integer values");
@@ -140,6 +235,33 @@ WideInteger applyArithmetic(Operator operation, WideInteger a, WideInteger b)
 {
     if (operation == Operator::Add) return addIntegers(a, b);
     if (operation == Operator::Subtract) {
+        if (a.magnitude.high == 0 && b.magnitude.high == 0) {
+            WideInteger result;
+            result.bitWidth = static_cast<std::uint8_t>(std::max(effectiveWidth(a), effectiveWidth(b)));
+            result.isUnsigned = a.isUnsigned || b.isUnsigned;
+            if (result.isUnsigned && !a.negative && !b.negative) {
+                if (a.magnitude.low < b.magnitude.low) throw std::runtime_error("Unsigned integer underflow");
+                subtract64(a.magnitude.low, b.magnitude.low, result.magnitude.low);
+                checkIntegerWidth(result);
+                return result;
+            }
+            if (a.isUnsigned || b.isUnsigned) throw std::runtime_error("Cannot mix negative and unsigned integer values");
+            if (a.negative != b.negative) {
+                std::uint64_t low = 0;
+                const bool carry = add64(a.magnitude.low, b.magnitude.low, low);
+                result.magnitude = {static_cast<std::uint64_t>(carry), low};
+                result.negative = a.negative;
+            } else if (a.magnitude.low < b.magnitude.low) {
+                subtract64(b.magnitude.low, a.magnitude.low, result.magnitude.low);
+                result.negative = !a.negative;
+            } else {
+                subtract64(a.magnitude.low, b.magnitude.low, result.magnitude.low);
+                result.negative = a.negative;
+            }
+            if (result.magnitude == UInt128{}) result.negative = false;
+            checkIntegerWidth(result);
+            return result;
+        }
         if ((a.isUnsigned || b.isUnsigned) && !a.negative && !b.negative) {
             if (a.magnitude < b.magnitude) throw std::runtime_error("Unsigned integer underflow");
             WideInteger result;
@@ -257,6 +379,11 @@ RuntimeValue applyNumericArithmetic(Operator operation, const RuntimeValue& left
 int compareIntegers(const WideInteger& a, const WideInteger& b)
 {
     if (a.negative != b.negative) return a.negative ? -1 : 1;
+    if (a.magnitude.high == 0 && b.magnitude.high == 0) {
+        if (a.magnitude.low == b.magnitude.low) return 0;
+        const int order = a.magnitude.low < b.magnitude.low ? -1 : 1;
+        return a.negative ? -order : order;
+    }
     if (a.magnitude == b.magnitude) return 0;
     const int magnitudeOrder = a.magnitude < b.magnitude ? -1 : 1;
     return a.negative ? -magnitudeOrder : magnitudeOrder;
