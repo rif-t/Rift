@@ -395,7 +395,7 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
                     if (std::holds_alternative<std::monostate>(variable.value))
                         throw std::runtime_error("Variable used before initialization: " + variableName);
                     if (variable.type == "any") arguments.push_back(variable.value);
-                    else arguments.emplace_back(variable.type);
+                    else arguments.emplace_back(std::string(variable.type));
                     foundVariable = true;
                 }
                 if (!foundVariable) arguments.push_back(evaluate(*expression.arguments[0]));

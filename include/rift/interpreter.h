@@ -4,9 +4,12 @@
 #include "semantic_analysis.h"
 
 #include <string>
+#include <string_view>
 #include <variant>
 #include <optional>
 #include <cstdint>
+#include <memory>
+#include <unordered_set>
 #include <vector>
 
 namespace rift {
@@ -25,7 +28,7 @@ private:
     RuntimeValue evaluate(const Expression& expression);
     RuntimeValue evaluateImpl(const Expression& expression);
 
-    struct Variable { RuntimeValue value; std::string type; bool isConst = false; };
+    struct Variable { RuntimeValue value; std::string_view type; bool isConst = false; };
     struct LoopState {
         std::string name;
         std::uint64_t iterations = 0;
@@ -38,10 +41,19 @@ private:
         std::string target;
         std::optional<RuntimeValue> returnValue;
     };
-    struct CallFrame { std::vector<Variable> locals; };
+    struct CallFrame {
+        std::vector<Variable> locals;
+        std::unique_ptr<std::unordered_set<std::string>> ownedTypes;
+    };
     struct CallFrameGuard {
         Interpreter& interpreter;
-        ~CallFrameGuard() { interpreter.callFrames_[--interpreter.callDepth_]->locals.clear(); }
+        ~CallFrameGuard()
+        {
+            auto& frame = *interpreter.callFrames_[interpreter.callDepth_ - 1];
+            frame.locals.clear();
+            if (frame.ownedTypes) frame.ownedTypes->clear();
+            --interpreter.callDepth_;
+        }
     };
     std::vector<RuntimeValue>& acquireArgumentBuffer()
     {

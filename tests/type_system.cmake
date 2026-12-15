@@ -144,6 +144,19 @@ func main() {
 }
 ]=] 0 "uint64 5000000000\n")
 
+run_rift_case(auto_types_inferred_from_any [=[using std
+using std.types
+func main() {
+    source: any = 42
+    scalar := source
+    scalar += 2
+    arraySource: any = [1, 2]
+    inferredArray := arraySource
+    println(type_of(scalar), " ", scalar)
+    println(type_of(inferredArray), " ", inferredArray, " ", arraySource)
+}
+]=] 0 "int 44\nint[] [1, 2] [1, 2]\n")
+
 run_rift_case(conditional_numeric_promotion [=[using std
 using std.types
 func main() {

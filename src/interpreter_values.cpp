@@ -441,7 +441,7 @@ bool requireBoolean(const RuntimeValue& value, const std::string& context)
     throw std::runtime_error(context + " must be bool");
 }
 
-RuntimeValue validateValue(RuntimeValue value, const std::string& type, const std::string& name)
+RuntimeValue validateValue(RuntimeValue value, std::string_view type, const std::string& name)
 {
     if (type == "any") return cloneValue(value);
     if (type == "array") {
@@ -450,8 +450,8 @@ RuntimeValue validateValue(RuntimeValue value, const std::string& type, const st
     }
     if (type.ends_with("[]")) {
         auto* array = std::get_if<std::shared_ptr<RuntimeArray>>(&value);
-        if (!array || !*array) throw std::runtime_error("Value for '" + name + "' must be " + type);
-        const std::string elementType = type.substr(0, type.size() - 2);
+        if (!array || !*array) throw std::runtime_error("Value for '" + name + "' must be " + std::string(type));
+        const std::string elementType(type.substr(0, type.size() - 2));
         if ((*array)->elementType == elementType) return value;
         ensureUniqueArray(*array);
         for (auto& element : (*array)->elements) element = validateValue(std::move(element), elementType, name + " element");
@@ -533,10 +533,11 @@ RuntimeValue validateValue(RuntimeValue value, const std::string& type, const st
     }
     const bool isUnsigned = type.starts_with("uint");
     if (integer.negative && isUnsigned) throw std::runtime_error("Unsigned integer cannot be negative");
-    if (!integerFitsType(integer, type)) throw std::runtime_error("Value for '" + name + "' is outside the range of " + type);
+    const unsigned width = type == "int" || type == "uint" ? 32 : detail::integerTypeWidth(type, isUnsigned);
     integer.isUnsigned = isUnsigned;
-    const std::string canonicalType = type == "int" ? "int32" : type;
-    integer.bitWidth = static_cast<std::uint8_t>(detail::integerTypeWidth(canonicalType, isUnsigned));
+    integer.bitWidth = static_cast<std::uint8_t>(width);
+    if (!fitsIntegerWidth(integer))
+        throw std::runtime_error("Value for '" + name + "' is outside the range of " + std::string(type));
     return integer;
 }
 

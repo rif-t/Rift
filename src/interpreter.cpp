@@ -6,24 +6,48 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace rift {
 
 using namespace rift::runtime;
 
 namespace {
-std::string inferType(const RuntimeValue& value)
+std::string_view retainRuntimeType(std::unique_ptr<std::unordered_set<std::string>>& ownedTypes, std::string type)
+{
+    if (!ownedTypes) ownedTypes = std::make_unique<std::unordered_set<std::string>>();
+    return *ownedTypes->insert(std::move(type)).first;
+}
+
+std::string_view inferType(const RuntimeValue& value, std::unique_ptr<std::unordered_set<std::string>>& ownedTypes)
 {
     if (const auto* integer = std::get_if<WideInteger>(&value)) {
         const unsigned bits = integer->bitWidth ? integer->bitWidth : 32;
-        if (integer->isUnsigned) return "uint" + std::to_string(bits);
-        return bits == 32 ? "int" : "int" + std::to_string(bits);
+        if (integer->isUnsigned) {
+            switch (bits) {
+            case 8: return "uint8";
+            case 16: return "uint16";
+            case 32: return "uint32";
+            case 64: return "uint64";
+            case 128: return "uint128";
+            default: return retainRuntimeType(ownedTypes, "uint" + std::to_string(bits));
+            }
+        }
+        switch (bits) {
+        case 8: return "int8";
+        case 16: return "int16";
+        case 32: return "int";
+        case 64: return "int64";
+        case 128: return "int128";
+        default: return retainRuntimeType(ownedTypes, "int" + std::to_string(bits));
+        }
     }
     if (std::holds_alternative<float>(value)) return "float";
     if (std::holds_alternative<double>(value)) return "double";
     if (std::holds_alternative<Decimal>(value)) return "decimal";
     if (std::holds_alternative<bool>(value)) return "bool";
-    if (const auto* array = std::get_if<std::shared_ptr<RuntimeArray>>(&value)) return (*array)->elementType + "[]";
+    if (const auto* array = std::get_if<std::shared_ptr<RuntimeArray>>(&value))
+        return retainRuntimeType(ownedTypes, (*array)->elementType + "[]");
     if (std::holds_alternative<std::u16string>(value)) return "string";
     if (std::holds_alternative<char16_t>(value)) return "char";
     throw std::runtime_error("Cannot infer a type from a void value");
@@ -118,15 +142,21 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
             for (std::size_t i = 0; i < declaration.names.size(); ++i) {
                 const auto& name = declaration.names[i];
                 RuntimeValue value = std::monostate{};
-                std::string type = declaration.type;
+                std::string_view type = declaration.type;
                 if (!declaration.values.empty()) {
                     RuntimeValue evaluated = evaluate(*declaration.values[i]);
                     if (flow_.type != ExecutionFlow::Type::Normal) return;
-                    if (type == "auto") type = inferType(evaluated);
+                    if (type == "auto") {
+                        const auto& resolvedType = analysis_->expressions.at(declaration.values[i].get()).resolvedType;
+                        if (resolvedType == "any" || resolvedType == "void" || resolvedType == "type")
+                            type = inferType(evaluated, callFrames_[callDepth_ - 1]->ownedTypes);
+                        else
+                            type = resolvedType;
+                    }
                     value = validateValue(std::move(evaluated), type, name);
                 }
                 const auto slot = analysis_->declarationSlots.at(&declaration) + i;
-                locals()[slot] = {std::move(value), std::move(type), declaration.isConst};
+                locals()[slot] = {std::move(value), type, declaration.isConst};
             }
         } else if (statement.type == Statement::Type::Assignment) {
             const Operator operation = operationOf(statement);
