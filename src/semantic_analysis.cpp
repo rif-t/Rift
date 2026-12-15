@@ -1,5 +1,6 @@
 #include "semantic_analysis.h"
 #include "operator_utils.h"
+#include "builtin_utils.h"
 
 #include <algorithm>
 #include <limits>
@@ -323,6 +324,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
                     throw std::runtime_error("Cannot mutate const array: " + e.left->name);
             if (arrayType(receiver) && !assignable(arrayElementType(receiver), argumentTypes[0]))
                 throw std::runtime_error("Cannot append " + argumentTypes[0] + " to " + receiver);
+            setFastCall(e, FastCall::Append);
             return "void";
         }
         if (e.name.ends_with(".skip") || e.name.ends_with(".break_if")) {
@@ -333,6 +335,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
             if (isSkip && !loop.supportsRestartSkip) throw std::runtime_error("skip is only available for for loops");
             if (isSkip && !integerType(argumentTypes[0])) throw std::runtime_error("loop.skip expects a non-negative integer count");
             if (!isSkip && argumentTypes[0] != "bool" && argumentTypes[0] != "any") throw std::runtime_error("loop.break_if expects bool");
+            setFastCall(e, isSkip ? FastCall::LoopSkip : FastCall::LoopBreakIf);
             return "void";
         }
         const std::string builtin = resolveTypeBuiltin(e.name, program);
@@ -346,6 +349,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
                 }
             }
             const std::string result = validateTypeBuiltin(builtin, argumentTypes);
+            setFastCall(e, fastCallFromTypeBuiltin(builtin));
             if ((builtin == "max_value" || builtin == "min_value") && !e.arguments.empty() &&
                 e.arguments[0]->type == Expression::Type::TypeName)
                 return e.arguments[0]->name == "char" || e.arguments[0]->name == "string" ? "int" : e.arguments[0]->name;
@@ -364,6 +368,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
 std::string expressionType(const Expression& e, Types& scopes, const Functions& functions, const Program& program, const LoopStack& loopStack)
 {
     try {
+        if (e.type == Expression::Type::Call) setFastCall(e, FastCall::None);
         auto type = inferExpressionType(e, scopes, functions, program, loopStack);
         activeAnalysis->expressions[&e].resolvedType = type;
         return type;

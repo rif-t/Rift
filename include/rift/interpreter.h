@@ -64,7 +64,6 @@ private:
     std::size_t callDepth_ = 0;
     std::vector<std::unique_ptr<std::vector<RuntimeValue>>> argumentBuffers_;
     std::size_t argumentDepth_ = 0;
-    std::vector<std::string> usingNamespaces_;
     std::vector<LoopState> loopStates_;
     const AnalysisResult* analysis_ = nullptr;
     ExecutionFlow flow_;

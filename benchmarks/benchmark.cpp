@@ -414,6 +414,42 @@ int runBenchmarks()
     runWorkload("local reads and writes (10000 iterations)", localAccessProgram(), 3);
     runWorkload("nested shadowed scopes", shadowingProgram(), 100);
     runWorkload("loop control and returns (1000 iterations)", controlFlowProgram(), 5);
+    const std::string builtinDispatchProgram = R"(using std.types
+func main() {
+    total := 0
+    for i := 0; i < 100; i++ {
+        total += to_int32(size_of(int32)) + to_int32(max_value(int8))
+        if is_integer(i) && type_of(i) == "int32" { total++ }
+    }
+})";
+    runWorkload("end-to-end std.types builtin dispatch (100 loops)", builtinDispatchProgram, 5);
+    const auto preparedBuiltinDispatch = prepareProgram(parseSource(builtinDispatchProgram));
+    Interpreter builtinDispatchInterpreter;
+    measure("prepared std.types builtin dispatch (100 loops)", 5, [&] {
+        for (int i = 0; i < 5; ++i) builtinDispatchInterpreter.run(preparedBuiltinDispatch);
+    });
+    const std::string loopControlCallProgram = R"(using std
+func main() {
+    total := 0
+    for i := 0; i < 100; i++ {
+        total += i
+        loop.skip(0)
+        loop.break_if(i == 1000)
+    }
+})";
+    runWorkload("end-to-end loop control calls (100 loops)", loopControlCallProgram, 5);
+    const auto preparedLoopControlCalls = prepareProgram(parseSource(loopControlCallProgram));
+    Interpreter loopControlCallInterpreter;
+    measure("prepared loop control calls (100 loops)", 5, [&] {
+        for (int i = 0; i < 5; ++i) loopControlCallInterpreter.run(preparedLoopControlCalls);
+    });
+    const std::string appendProgram = R"(func main() {
+    values: int32[] = []
+    for i := 0; i < 300; i++ { values.append(i) }
+    total := 0
+    for i := 0; i < 300; i++ { total += values[i] }
+})";
+    runWorkload("end-to-end append builtin (300 items)", appendProgram, 5);
     runWorkload("int32 arithmetic (10000 iterations)", integerProgram("int32"), 3);
     runWorkload("int64 arithmetic (10000 iterations)", integerProgram("int64"), 3);
     runWorkload("int128 arithmetic (10000 iterations)", integerProgram("int128"), 3);

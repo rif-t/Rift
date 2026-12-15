@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include "integer.h"
 #include "decimal.h"
@@ -14,6 +16,39 @@ namespace rift {
 struct RuntimeArray;
 using RuntimeValue = std::variant<WideInteger, float, double, Decimal, bool, std::string, std::u16string, char16_t, std::shared_ptr<RuntimeArray>, std::monostate>;
 struct RuntimeArray { std::vector<RuntimeValue> elements; std::string elementType; };
+
+enum class FastCall : std::uint8_t
+{
+    None,
+    Append,
+    LoopSkip,
+    LoopBreakIf,
+    SizeOf,
+    Sizeof,
+    MaxValue,
+    MinValue,
+    ToString,
+    TypeOf,
+    Typeof,
+    IsInteger,
+    IsNumeric,
+    IsBool,
+    ToInt,
+    ToUint,
+    ToFloat,
+    ToDouble,
+    ToDecimal,
+    ToInt8,
+    ToInt16,
+    ToInt32,
+    ToInt64,
+    ToInt128,
+    ToUInt8,
+    ToUInt16,
+    ToUInt32,
+    ToUInt64,
+    ToUInt128
+};
 
 struct SourcePosition { std::size_t line = 1; std::size_t column = 1; };
 struct SourceSpan { SourcePosition start; SourcePosition end; };
@@ -41,6 +76,7 @@ struct Expression
 
     Type type;
     Operator fastOperation = Operator::None;
+    alignas(std::atomic_ref<FastCall>::required_alignment) mutable FastCall fastCall = FastCall::None;
     SourceSpan source;
 
     RuntimeValue value = WideInteger{};

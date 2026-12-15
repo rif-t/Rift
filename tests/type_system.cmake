@@ -242,6 +242,11 @@ func main() {
 }
 ]=] 0 "int16 2 32767\nuint64\n")
 
+run_rift_case(user_function_name_does_not_resolve_as_builtin [=[using std
+func to_int32(value: int) -> int { return value + 10 }
+func main() { println(to_int32(5)) }
+]=] 0 "15\n")
+
 run_rift_case(decimal_minimum_boundary [=[using std
 using std.types
 func main() {

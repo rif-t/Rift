@@ -65,7 +65,6 @@ void Interpreter::run(const PreparedProgram& prepared)
 void Interpreter::runValidated(const Program& program, const AnalysisResult& analysis)
 {
     analysis_ = &analysis;
-    usingNamespaces_ = program.usingNamespaces;
     const auto main = std::find_if(program.functions.begin(), program.functions.end(), [](const Function& function) { return function.name == "main"; });
     callFunction("main", {}, &*main);
 }

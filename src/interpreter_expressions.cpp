@@ -1,6 +1,7 @@
 #include "interpreter.h"
 #include "interpreter_internal.h"
 #include "operator_utils.h"
+#include "builtin_utils.h"
 
 #include <cmath>
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace rift {
 
@@ -71,53 +73,68 @@ std::size_t typeSize(const std::string& type)
     throw std::runtime_error("std.types.sizeof does not support type '" + type + "'");
 }
 
-RuntimeValue typeBuiltin(const std::string& name, const std::vector<RuntimeValue>& args)
+RuntimeValue typeBuiltin(FastCall call, const std::vector<RuntimeValue>& args)
 {
-    const auto requireCount = [&args, &name](std::size_t count) {
-        if (args.size() != count) throw std::runtime_error("std.types." + name + " expects " + std::to_string(count) + " argument(s)");
+    const std::string_view name = typeBuiltinName(call);
+    const auto requireCount = [&args, name](std::size_t count) {
+        if (args.size() != count) throw std::runtime_error("std.types." + std::string(name) + " expects " + std::to_string(count) + " argument(s)");
     };
     const auto requireType = [&args]() -> std::string {
         if (!std::holds_alternative<std::string>(args[0])) throw std::runtime_error("Expected a type name or string");
         return std::get<std::string>(args[0]);
     };
-    if (name == "to_string") { requireCount(1); return utf8ToUtf16(stringify(args[0])); }
-    if (name == "type_of" || name == "typeof") { requireCount(1); return valueType(args[0]); }
-    if (name == "is_integer") { requireCount(1); return std::holds_alternative<WideInteger>(args[0]); }
-    if (name == "is_numeric") { requireCount(1); return std::holds_alternative<WideInteger>(args[0]) || std::holds_alternative<float>(args[0]) || std::holds_alternative<double>(args[0]) || std::holds_alternative<Decimal>(args[0]); }
-    if (name == "is_bool") { requireCount(1); return std::holds_alternative<bool>(args[0]); }
-    if (name == "size_of" || name == "sizeof") {
+    if (call == FastCall::ToString) { requireCount(1); return utf8ToUtf16(stringify(args[0])); }
+    if (isTypeOfBuiltin(call)) { requireCount(1); return valueType(args[0]); }
+    if (call == FastCall::IsInteger) { requireCount(1); return std::holds_alternative<WideInteger>(args[0]); }
+    if (call == FastCall::IsNumeric) { requireCount(1); return std::holds_alternative<WideInteger>(args[0]) || std::holds_alternative<float>(args[0]) || std::holds_alternative<double>(args[0]) || std::holds_alternative<Decimal>(args[0]); }
+    if (call == FastCall::IsBool) { requireCount(1); return std::holds_alternative<bool>(args[0]); }
+    if (call == FastCall::SizeOf || call == FastCall::Sizeof) {
         requireCount(1);
         const std::string type = std::holds_alternative<std::string>(args[0]) ? requireType() : valueType(args[0]);
         return WideInteger{UInt128{0, typeSize(type)}, false, true};
     }
-    if (name == "max_value" || name == "min_value") {
+    if (call == FastCall::MaxValue || call == FastCall::MinValue) {
         requireCount(1);
+        const bool maximum = call == FastCall::MaxValue;
         const std::string type = std::holds_alternative<std::string>(args[0]) ? requireType() : valueType(args[0]);
-        if (type == "bool") return name == "max_value";
-        if (type == "char") return WideInteger{UInt128{0, name == "max_value" ? 0xffffu : 0u}, false, true};
-        if (type == "string") return WideInteger{UInt128{0, name == "max_value" ? UINT32_MAX : 0u}, false, true};
-        if (type == "float") return name == "max_value" ? std::numeric_limits<float>::max() : -std::numeric_limits<float>::max();
-        if (type == "double") return name == "max_value" ? std::numeric_limits<double>::max() : -std::numeric_limits<double>::max();
-        if (type == "decimal") return Decimal{{name == "max_value" ? (UINT64_C(1) << 63) - 1 : UINT64_C(1) << 63, name == "max_value" ? UINT64_MAX : 0}, name == "min_value", 0};
+        if (type == "bool") return maximum;
+        if (type == "char") return WideInteger{UInt128{0, maximum ? 0xffffu : 0u}, false, true};
+        if (type == "string") return WideInteger{UInt128{0, maximum ? UINT32_MAX : 0u}, false, true};
+        if (type == "float") return maximum ? std::numeric_limits<float>::max() : -std::numeric_limits<float>::max();
+        if (type == "double") return maximum ? std::numeric_limits<double>::max() : -std::numeric_limits<double>::max();
+        if (type == "decimal") return Decimal{{maximum ? (UINT64_C(1) << 63) - 1 : UINT64_C(1) << 63, maximum ? UINT64_MAX : 0}, !maximum, 0};
         bool isUnsigned = type.starts_with("uint");
-        if (type == "int") return integerFromBits(32, false, name == "min_value", name == "max_value");
+        if (type == "int") return integerFromBits(32, false, !maximum, maximum);
         if (type != "uint8" && type != "uint16" && type != "uint32" && type != "uint64" && type != "uint128" &&
             type != "int8" && type != "int16" && type != "int32" && type != "int64" && type != "int128")
             throw std::runtime_error("Unknown numeric type: " + type);
         const unsigned bits = static_cast<unsigned>(std::stoi(type.substr(isUnsigned ? 4 : 3)));
-        return integerFromBits(bits, isUnsigned, name == "min_value", name == "max_value");
+        return integerFromBits(bits, isUnsigned, !maximum, maximum);
     }
-    if (name.starts_with("to_uint") || name.starts_with("to_int")) {
+    std::string_view conversionType;
+    switch (call) {
+    case FastCall::ToInt: conversionType = "int"; break;
+    case FastCall::ToUint: conversionType = "uint32"; break;
+    case FastCall::ToFloat: conversionType = "float"; break;
+    case FastCall::ToDouble: conversionType = "double"; break;
+    case FastCall::ToDecimal: conversionType = "decimal"; break;
+    case FastCall::ToInt8: conversionType = "int8"; break;
+    case FastCall::ToInt16: conversionType = "int16"; break;
+    case FastCall::ToInt32: conversionType = "int32"; break;
+    case FastCall::ToInt64: conversionType = "int64"; break;
+    case FastCall::ToInt128: conversionType = "int128"; break;
+    case FastCall::ToUInt8: conversionType = "uint8"; break;
+    case FastCall::ToUInt16: conversionType = "uint16"; break;
+    case FastCall::ToUInt32: conversionType = "uint32"; break;
+    case FastCall::ToUInt64: conversionType = "uint64"; break;
+    case FastCall::ToUInt128: conversionType = "uint128"; break;
+    default: break;
+    }
+    if (!conversionType.empty()) {
         requireCount(1);
-        const std::string type = name == "to_int" ? "int" : name == "to_uint" ? "uint32" : name.substr(3);
-        return validateValue(args[0], type, "conversion");
+        return validateValue(args[0], std::string(conversionType), "conversion");
     }
-    if (name == "to_float" || name == "to_double" || name == "to_decimal") {
-        requireCount(1);
-        const std::string type = name.substr(3);
-        return validateValue(args[0], type, "conversion");
-    }
-    throw std::runtime_error("Unknown std.types function: " + name);
+    throw std::runtime_error("Unknown std.types function: " + std::string(name));
 }
 }
 
@@ -306,7 +323,8 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
         return result;
     }
     case Expression::Type::Call: {
-        if (expression.name == "append") {
+        const FastCall fastCall = fastCallOf(expression);
+        if (fastCall == FastCall::Append) {
             if (!expression.left || expression.left->type != Expression::Type::Identifier || expression.arguments.size() != 1)
                 throw std::runtime_error("append expects one array variable and one value");
             const auto slot = analysis_->expressions.at(expression.left.get()).localSlot;
@@ -329,9 +347,10 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             (*array)->elements.push_back(std::move(item));
             return std::monostate{};
         }
-        if (expression.name.ends_with(".skip") || expression.name.ends_with(".break_if")) {
-            const bool isSkip = expression.name.ends_with(".skip");
-            const std::string target = expression.name.substr(0, expression.name.rfind('.'));
+        if (fastCall == FastCall::LoopSkip || fastCall == FastCall::LoopBreakIf) {
+            const bool isSkip = fastCall == FastCall::LoopSkip;
+            const auto dot = expression.name.rfind('.');
+            const std::string_view target(expression.name.data(), dot);
             if (expression.arguments.size() != 1) throw std::runtime_error("Loop control expects exactly one argument");
             RuntimeValue argument = evaluate(*expression.arguments.front());
             if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
@@ -339,8 +358,8 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             if (target == "loop") {
                 if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop' control");
             } else {
-                while (state != loopStates_.rend() && state->name != target) ++state;
-                if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + target + "'");
+                while (state != loopStates_.rend() && std::string_view(state->name) != target) ++state;
+                if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + std::string(target) + "'");
             }
             if (isSkip) {
                 if (!state->supportsRestartSkip) throw std::runtime_error("skip is only available for for loops");
@@ -351,35 +370,19 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             }
             if (requireBoolean(argument, "loop.break_if argument")) {
                 flow_.type = ExecutionFlow::Type::Break;
-                flow_.target = target == "loop" ? "" : target;
+                flow_.target = target == "loop" ? "" : std::string(target);
                 return std::monostate{};
             }
             return std::monostate{};
         }
-        std::string builtinName;
-        const std::string explicitPrefix = "std.types.";
-            if (expression.name.starts_with(explicitPrefix)) {
-            builtinName = expression.name.substr(explicitPrefix.size());
-        } else if (expression.name.starts_with("types.") &&
-                   std::find(usingNamespaces_.begin(), usingNamespaces_.end(), "std") != usingNamespaces_.end()) {
-            builtinName = expression.name.substr(6);
-        } else if (expression.name.find('.') == std::string::npos &&
-                   std::find(usingNamespaces_.begin(), usingNamespaces_.end(), "std.types") != usingNamespaces_.end()) {
-            static const std::vector<std::string> typeFunctions = {
-                "size_of", "sizeof", "max_value", "min_value", "to_string", "type_of", "typeof", "is_integer", "is_numeric", "is_bool",
-                "to_int8", "to_int16", "to_int32", "to_int64", "to_int128", "to_uint8", "to_uint16", "to_uint32", "to_uint64", "to_uint128",
-                "to_int", "to_uint", "to_float", "to_double", "to_decimal"
-            };
-            if (std::find(typeFunctions.begin(), typeFunctions.end(), expression.name) != typeFunctions.end()) builtinName = expression.name;
-        }
-        if (!builtinName.empty()) {
-            if ((builtinName == "type_of" || builtinName == "typeof") && expression.arguments.size() == 1 &&
+        if (isTypeBuiltin(fastCall)) {
+            if (isTypeOfBuiltin(fastCall) && expression.arguments.size() == 1 &&
                 expression.arguments[0]->type == Expression::Type::TypeName)
                 return expression.arguments[0]->name;
             ArgumentBufferGuard argumentGuard{*this};
             auto& arguments = argumentGuard.values;
             arguments.reserve(expression.arguments.size());
-            const bool inspectVariableType = (builtinName == "size_of" || builtinName == "sizeof" || builtinName == "type_of" || builtinName == "typeof") &&
+            const bool inspectVariableType = (fastCall == FastCall::SizeOf || fastCall == FastCall::Sizeof || isTypeOfBuiltin(fastCall)) &&
                 expression.arguments.size() == 1 &&
                 expression.arguments[0]->type == Expression::Type::Identifier;
             if (inspectVariableType) {
@@ -401,9 +404,9 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
                     if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
                 }
             }
-            if ((builtinName == "type_of" || builtinName == "typeof") && inspectVariableType && !arguments.empty() &&
+            if (isTypeOfBuiltin(fastCall) && inspectVariableType && !arguments.empty() &&
                 std::holds_alternative<std::string>(arguments[0])) return arguments[0];
-            RuntimeValue result = typeBuiltin(builtinName, arguments);
+            RuntimeValue result = typeBuiltin(fastCall, arguments);
             return result;
         }
         ArgumentBufferGuard argumentGuard{*this};
