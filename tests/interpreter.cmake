@@ -182,9 +182,16 @@ func main() {
     text: string = "Rift"
     text += '!'
     text += " language"
+    text += text
     println(text)
 }
-]=] 0 "Rift! language\n")
+]=] 0 "Rift! languageRift! language\n")
+
+run_rift_case(string_binary_concatenation [=[using std
+func main() {
+    println("{} {} {} {}", "Ri" + "ft", 'R' + "ift", "Ri" + 'f', 'R' + '!')
+}
+]=] 0 "Rift Rift Rif R!\n")
 
 run_rift_case(function_overloads_exact_and_fallback [=[using std
 func describe(value: int) -> string { return "integer" }

@@ -174,9 +174,8 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
                 value = evaluate(*statement.expression);
                 if (flow_.type != ExecutionFlow::Type::Normal) return;
             } else {
-                RuntimeValue currentValue = variable.value;
-                if (std::holds_alternative<std::monostate>(currentValue)) throw std::runtime_error("Compound assignment to uninitialized variable: " + statement.name);
-                if (std::holds_alternative<bool>(currentValue)) throw std::runtime_error("Boolean variables do not support compound arithmetic assignment");
+                if (std::holds_alternative<std::monostate>(variable.value)) throw std::runtime_error("Compound assignment to uninitialized variable: " + statement.name);
+                if (std::holds_alternative<bool>(variable.value)) throw std::runtime_error("Boolean variables do not support compound arithmetic assignment");
                 RuntimeValue right;
                 if (statement.expression) {
                     right = evaluate(*statement.expression);
@@ -184,10 +183,14 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
                 } else {
                     right = WideInteger{UInt128{0, 1}, false, false};
                 }
+                RuntimeValue currentValue = std::move(variable.value);
                 if (operation == Operator::Add && std::holds_alternative<std::u16string>(currentValue) &&
                     (std::holds_alternative<std::u16string>(right) || std::holds_alternative<char16_t>(right))) {
-                    std::u16string combined = std::get<std::u16string>(currentValue);
-                    if (const auto* text = std::get_if<std::u16string>(&right)) combined += *text;
+                    std::u16string combined = std::move(std::get<std::u16string>(currentValue));
+                    if (const auto* text = std::get_if<std::u16string>(&right)) {
+                        combined.reserve(combined.size() + text->size());
+                        combined.append(*text);
+                    }
                     else combined.push_back(std::get<char16_t>(right));
                     value = std::move(combined);
                 } else {

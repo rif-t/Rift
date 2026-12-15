@@ -283,11 +283,14 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
         if (operation == Operator::Add &&
             (std::holds_alternative<std::u16string>(l) || std::holds_alternative<char16_t>(l)) &&
             (std::holds_alternative<std::u16string>(r) || std::holds_alternative<char16_t>(r))) {
-            const auto toUtf16 = [](const RuntimeValue& value) {
-                if (const auto* string = std::get_if<std::u16string>(&value)) return *string;
-                return std::u16string(1, std::get<char16_t>(value));
-            };
-            return toUtf16(l) + toUtf16(r);
+            std::u16string combined;
+            if (auto* text = std::get_if<std::u16string>(&l)) combined = std::move(*text);
+            else combined.push_back(std::get<char16_t>(l));
+            if (const auto* text = std::get_if<std::u16string>(&r)) {
+                combined.reserve(combined.size() + text->size());
+                combined.append(*text);
+            } else combined.push_back(std::get<char16_t>(r));
+            return combined;
         }
         return applyNumericArithmetic(operation, l, r);
     }
