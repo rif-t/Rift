@@ -104,6 +104,32 @@ if value < 8 && !false { value = value ^ 2 }
     std::mt19937_64 random(UINT64_C(0x726966742d6e756d));
     for (int i = 0; i < 256; ++i)
         conversionValues.push_back({{random(), random()}, (i & 1) != 0, (i % 3) == 0, 128});
+
+    const auto checkDivision = [](rift::UInt128 dividend, rift::UInt128 divisor) {
+        rift::UInt128 remainder{};
+        const rift::UInt128 quotient = rift::UInt128::divide(dividend, divisor, remainder);
+        bool overflow = false;
+        const rift::UInt128 product = rift::UInt128::multiply(quotient, divisor, overflow);
+        if (overflow || !(remainder < divisor)) return false;
+        const rift::UInt128 reconstructed = rift::UInt128::add(product, remainder, overflow);
+        return !overflow && reconstructed == dividend;
+    };
+    const std::vector<std::uint64_t> divisors = {
+        1, 2, 3, UINT64_C(10), UINT64_C(123456789), UINT64_C(0x8000000000000000), UINT64_MAX
+    };
+    for (const auto divisor : divisors) {
+        if (!checkDivision({UINT64_MAX, UINT64_MAX}, {0, divisor}) ||
+            !checkDivision({UINT64_C(0x8123456789abcdef), UINT64_C(0xfedcba9876543210)}, {0, divisor}) ||
+            !checkDivision({0, UINT64_MAX}, {0, divisor})) return 9;
+    }
+    for (int i = 0; i < 1024; ++i) {
+        const rift::UInt128 dividend{random(), random()};
+        const std::uint64_t divisorLow = random() | 1;
+        if (!checkDivision(dividend, {0, divisorLow})) return 10;
+        const rift::UInt128 wideDivisor{random(), random() | 1};
+        if (!checkDivision(dividend, wideDivisor)) return 11;
+    }
+
     for (const auto& integer : conversionValues) {
         const auto text = integer.toString();
         const double expectedDouble = std::stod(text);
