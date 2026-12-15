@@ -1,6 +1,7 @@
 #include "interpreter.h"
 #include "interpreter_internal.h"
 #include "semantic_analysis.h"
+#include "operator_utils.h"
 
 #include <algorithm>
 #include <limits>
@@ -129,6 +130,7 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
                 locals()[slot] = {std::move(value), std::move(type), declaration.isConst};
             }
         } else if (statement.type == Statement::Type::Assignment) {
+            const Operator operation = operationOf(statement);
             if (statement.name.ends_with(".limit")) {
                 const std::string target = statement.name.substr(0, statement.name.size() - 6);
                 RuntimeValue evaluated = evaluate(*statement.expression);
@@ -168,7 +170,7 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
                 continue;
             }
             RuntimeValue value;
-            if (statement.operation == "=") {
+            if (operation == Operator::Assign) {
                 value = evaluate(*statement.expression);
                 if (flow_.type != ExecutionFlow::Type::Normal) return;
             } else {
@@ -182,14 +184,14 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
                 } else {
                     right = WideInteger{UInt128{0, 1}, false, false};
                 }
-                if (statement.operation == "+" && std::holds_alternative<std::u16string>(currentValue) &&
+                if (operation == Operator::Add && std::holds_alternative<std::u16string>(currentValue) &&
                     (std::holds_alternative<std::u16string>(right) || std::holds_alternative<char16_t>(right))) {
                     std::u16string combined = std::get<std::u16string>(currentValue);
                     if (const auto* text = std::get_if<std::u16string>(&right)) combined += *text;
                     else combined.push_back(std::get<char16_t>(right));
                     value = std::move(combined);
                 } else {
-                    value = applyNumericArithmetic(statement.operation, currentValue, right);
+                    value = applyNumericArithmetic(operation, currentValue, right);
                 }
             }
             value = validateValue(std::move(value), variable.type, statement.name);

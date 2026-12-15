@@ -1,4 +1,5 @@
 #include "decimal.h"
+#include "operator_utils.h"
 
 #include <algorithm>
 #include <charconv>
@@ -171,10 +172,15 @@ int Decimal::compare(const Decimal& other) const
     return negative ? -mag : mag;
 }
 
-Decimal decimalArithmetic(const std::string& op, Decimal a, Decimal b)
+Decimal decimalArithmetic(const std::string& operation, Decimal a, Decimal b)
 {
-    if (op == "+" || op == "-") {
-        if (op == "-") b.negative = !(b.coefficient == UInt128{}) && !b.negative;
+    return decimalArithmetic(operatorFromText(operation), a, b);
+}
+
+Decimal decimalArithmetic(Operator op, Decimal a, Decimal b)
+{
+    if (op == Operator::Add || op == Operator::Subtract) {
+        if (op == Operator::Subtract) b.negative = !(b.coefficient == UInt128{}) && !b.negative;
         const unsigned scale = std::max(a.scale, b.scale);
         for (unsigned i = a.scale; i < scale; ++i) a.coefficient = multiply10(a.coefficient);
         for (unsigned i = b.scale; i < scale; ++i) b.coefficient = multiply10(b.coefficient);
@@ -188,7 +194,7 @@ Decimal decimalArithmetic(const std::string& op, Decimal a, Decimal b)
         else { sum.magnitude = UInt128::subtract(wa.magnitude, wb.magnitude); sum.negative = wa.negative; }
         return normalized({sum.magnitude, sum.negative, scale});
     }
-    if (op == "*") {
+    if (op == Operator::Multiply) {
         while (a.scale) { UInt128 remainder{}; const UInt128 quotient = UInt128::divide(b.coefficient, {0, 10}, remainder); if (remainder.low) break; b.coefficient = quotient; --a.scale; }
         while (b.scale) { UInt128 remainder{}; const UInt128 quotient = UInt128::divide(a.coefficient, {0, 10}, remainder); if (remainder.low) break; a.coefficient = quotient; --b.scale; }
         bool overflow = false;
@@ -199,7 +205,7 @@ Decimal decimalArithmetic(const std::string& op, Decimal a, Decimal b)
         if (scale > 18) throw std::runtime_error("Decimal multiplication exceeds 18 fractional digits");
         return normalized({product, (a.negative != b.negative), scale});
     }
-    if (op == "%") {
+    if (op == Operator::Remainder) {
         const unsigned scale = std::max(a.scale, b.scale);
         if (b.coefficient == UInt128{}) throw std::runtime_error("Remainder by zero");
         UInt128 remainder{};
@@ -215,7 +221,7 @@ Decimal decimalArithmetic(const std::string& op, Decimal a, Decimal b)
         }
         return normalized({remainder, a.negative, scale});
     }
-    if (op == "/") {
+    if (op == Operator::Divide) {
         if (b.coefficient == UInt128{}) throw std::runtime_error("Division by zero");
         for (int outScale = 18; outScale >= 0; --outScale) {
             const int power = outScale + static_cast<int>(b.scale) - static_cast<int>(a.scale);
@@ -230,15 +236,15 @@ Decimal decimalArithmetic(const std::string& op, Decimal a, Decimal b)
         }
         throw std::runtime_error("Decimal division overflow");
     }
-    if (op == "^") {
+    if (op == Operator::Power) {
         if (b.scale != 0) throw std::runtime_error("Decimal exponent must be an integer");
         if (b.coefficient.high || b.coefficient.low > 10000) throw std::runtime_error("Decimal exponent is too large");
-        if (b.negative) return decimalArithmetic("/", Decimal{{0, 1}, false, 0}, decimalArithmetic("^", a, Decimal{b.coefficient, false, 0}));
+        if (b.negative) return decimalArithmetic(Operator::Divide, Decimal{{0, 1}, false, 0}, decimalArithmetic(Operator::Power, a, Decimal{b.coefficient, false, 0}));
         Decimal result{{0, 1}, false, 0};
         while (!(b.coefficient == UInt128{})) {
-            if (b.coefficient.low & 1) result = decimalArithmetic("*", result, a);
+            if (b.coefficient.low & 1) result = decimalArithmetic(Operator::Multiply, result, a);
             UInt128 rem{}; b.coefficient = UInt128::divide(b.coefficient, {0, 2}, rem);
-            if (!(b.coefficient == UInt128{})) a = decimalArithmetic("*", a, a);
+            if (!(b.coefficient == UInt128{})) a = decimalArithmetic(Operator::Multiply, a, a);
         }
         return result;
     }

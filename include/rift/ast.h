@@ -40,6 +40,7 @@ struct Expression
     };
 
     Type type;
+    Operator fastOperation = Operator::None;
     SourceSpan source;
 
     RuntimeValue value = WideInteger{};
@@ -86,6 +87,7 @@ struct Statement
     };
 
     Type type;
+    Operator fastOperation = Operator::None;
 
     std::unique_ptr<VariableDeclaration> variable;
     std::string name;

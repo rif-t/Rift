@@ -276,15 +276,15 @@ Statement Parser::parseStatement()
             throw std::runtime_error("Array elements support simple assignment only");
         const TokenType op = consume().type;
         switch (op) {
-        case TokenType::Equal: statement.operation = "="; break;
-        case TokenType::PlusEqual: statement.operation = "+"; break;
-        case TokenType::MinusEqual: statement.operation = "-"; break;
-        case TokenType::MultiplyEqual: statement.operation = "*"; break;
-        case TokenType::DivideEqual: statement.operation = "/"; break;
-        case TokenType::RemainderEqual: statement.operation = "%"; break;
-        case TokenType::PowerEqual: statement.operation = "^"; break;
-        case TokenType::Increment: statement.operation = "+"; break;
-        case TokenType::Decrement: statement.operation = "-"; break;
+        case TokenType::Equal: statement.operation = "="; statement.fastOperation = Operator::Assign; break;
+        case TokenType::PlusEqual: statement.operation = "+"; statement.fastOperation = Operator::Add; break;
+        case TokenType::MinusEqual: statement.operation = "-"; statement.fastOperation = Operator::Subtract; break;
+        case TokenType::MultiplyEqual: statement.operation = "*"; statement.fastOperation = Operator::Multiply; break;
+        case TokenType::DivideEqual: statement.operation = "/"; statement.fastOperation = Operator::Divide; break;
+        case TokenType::RemainderEqual: statement.operation = "%"; statement.fastOperation = Operator::Remainder; break;
+        case TokenType::PowerEqual: statement.operation = "^"; statement.fastOperation = Operator::Power; break;
+        case TokenType::Increment: statement.operation = "+"; statement.fastOperation = Operator::Add; break;
+        case TokenType::Decrement: statement.operation = "-"; statement.fastOperation = Operator::Subtract; break;
         default: throw std::runtime_error("Invalid assignment operator");
         }
         if (op != TokenType::Increment && op != TokenType::Decrement) statement.expression = parseExpression();

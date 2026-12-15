@@ -1,4 +1,5 @@
 #include "interpreter_internal.h"
+#include "operator_utils.h"
 
 #include <iomanip>
 #include <limits>
@@ -77,10 +78,10 @@ WideInteger integerPower(WideInteger base, WideInteger exponent)
     return result;
 }
 
-WideInteger applyArithmetic(const std::string& operation, WideInteger a, WideInteger b)
+WideInteger applyArithmetic(Operator operation, WideInteger a, WideInteger b)
 {
-    if (operation == "+") return addIntegers(a, b);
-    if (operation == "-") {
+    if (operation == Operator::Add) return addIntegers(a, b);
+    if (operation == Operator::Subtract) {
         if ((a.isUnsigned || b.isUnsigned) && !a.negative && !b.negative) {
             if (a.magnitude < b.magnitude) throw std::runtime_error("Unsigned integer underflow");
             WideInteger result;
@@ -109,8 +110,8 @@ WideInteger applyArithmetic(const std::string& operation, WideInteger a, WideInt
         checkIntegerWidth(result);
         return result;
     }
-    if (operation == "*") return multiplyIntegers(a, b);
-    if (operation == "/") {
+    if (operation == Operator::Multiply) return multiplyIntegers(a, b);
+    if (operation == Operator::Divide) {
         if (b.magnitude == UInt128{}) throw std::runtime_error("Division by zero");
         WideInteger result;
         result.bitWidth = static_cast<std::uint8_t>(std::max(effectiveWidth(a), effectiveWidth(b)));
@@ -122,7 +123,7 @@ WideInteger applyArithmetic(const std::string& operation, WideInteger a, WideInt
         checkIntegerWidth(result);
         return result;
     }
-    if (operation == "%") {
+    if (operation == Operator::Remainder) {
         if (b.magnitude == UInt128{}) throw std::runtime_error("Remainder by zero");
         WideInteger result;
         result.bitWidth = static_cast<std::uint8_t>(std::max(effectiveWidth(a), effectiveWidth(b)));
@@ -135,11 +136,11 @@ WideInteger applyArithmetic(const std::string& operation, WideInteger a, WideInt
         checkIntegerWidth(result);
         return result;
     }
-    if (operation == "^") return integerPower(a, b);
+    if (operation == Operator::Power) return integerPower(a, b);
     throw std::runtime_error("Unknown operator");
 }
 
-RuntimeValue applyNumericArithmetic(const std::string& operation, const RuntimeValue& left, const RuntimeValue& right)
+RuntimeValue applyNumericArithmetic(Operator operation, const RuntimeValue& left, const RuntimeValue& right)
 {
     const auto* leftInteger = std::get_if<WideInteger>(&left);
     const auto* rightInteger = std::get_if<WideInteger>(&right);
@@ -172,25 +173,25 @@ RuntimeValue applyNumericArithmetic(const std::string& operation, const RuntimeV
         const float a = leftFloat ? *leftFloat : static_cast<float>(std::stold(leftInteger->toString()));
         const float b = rightFloat ? *rightFloat : static_cast<float>(std::stold(rightInteger->toString()));
         float result;
-        if (operation == "+") result = a + b;
-        else if (operation == "-") result = a - b;
-        else if (operation == "*") result = a * b;
-        else if (operation == "/") { if (b == 0) throw std::runtime_error("Division by zero"); result = a / b; }
-        else if (operation == "%") { if (b == 0) throw std::runtime_error("Remainder by zero"); result = std::fmod(a, b); }
-        else if (operation == "^") result = std::pow(a, b);
+        if (operation == Operator::Add) result = a + b;
+        else if (operation == Operator::Subtract) result = a - b;
+        else if (operation == Operator::Multiply) result = a * b;
+        else if (operation == Operator::Divide) { if (b == 0) throw std::runtime_error("Division by zero"); result = a / b; }
+        else if (operation == Operator::Remainder) { if (b == 0) throw std::runtime_error("Remainder by zero"); result = std::fmod(a, b); }
+        else if (operation == Operator::Power) result = std::pow(a, b);
         else throw std::runtime_error("Unknown floating-point operator");
         if (!std::isfinite(result)) throw std::runtime_error("Floating-point overflow");
         return result;
     }
     const double a = asDouble(left), b = asDouble(right);
     double result;
-    if (operation == "+") result = a + b;
-    else if (operation == "-") result = a - b;
-    else if (operation == "*") result = a * b;
-    else if (operation == "/") { if (b == 0) throw std::runtime_error("Division by zero"); result = a / b; }
-    else if (operation == "%") { if (b == 0) throw std::runtime_error("Remainder by zero"); result = std::fmod(a, b); }
-    else if (operation == "^") result = std::pow(a, b);
-    else throw std::runtime_error("Operator '" + operation + "' is not supported for floating-point values");
+    if (operation == Operator::Add) result = a + b;
+    else if (operation == Operator::Subtract) result = a - b;
+    else if (operation == Operator::Multiply) result = a * b;
+    else if (operation == Operator::Divide) { if (b == 0) throw std::runtime_error("Division by zero"); result = a / b; }
+    else if (operation == Operator::Remainder) { if (b == 0) throw std::runtime_error("Remainder by zero"); result = std::fmod(a, b); }
+    else if (operation == Operator::Power) result = std::pow(a, b);
+    else throw std::runtime_error("Operator '" + std::string(operatorText(operation)) + "' is not supported for floating-point values");
     if (!std::isfinite(result)) throw std::runtime_error("Floating-point overflow");
     return result;
 }
@@ -203,7 +204,7 @@ int compareIntegers(const WideInteger& a, const WideInteger& b)
     return a.negative ? -magnitudeOrder : magnitudeOrder;
 }
 
-bool compareValues(const RuntimeValue& left, const RuntimeValue& right, const std::string& operation)
+bool compareValues(const RuntimeValue& left, const RuntimeValue& right, Operator operation)
 {
     int order = 0;
     bool comparable = true;
@@ -239,13 +240,13 @@ bool compareValues(const RuntimeValue& left, const RuntimeValue& right, const st
         if (const auto* b = std::get_if<bool>(&right)) order = *a == *b ? 0 : (*a ? 1 : -1);
         else comparable = false;
     }
-    if (operation == "==") return comparable && order == 0;
-    if (operation == "!=") return !comparable || order != 0;
+    if (operation == Operator::Equal) return comparable && order == 0;
+    if (operation == Operator::NotEqual) return !comparable || order != 0;
     if (!comparable || std::holds_alternative<bool>(left)) throw std::runtime_error("Values do not support ordered comparison");
-    if (operation == "<") return order < 0;
-    if (operation == "<=") return order <= 0;
-    if (operation == ">") return order > 0;
-    if (operation == ">=") return order >= 0;
+    if (operation == Operator::Less) return order < 0;
+    if (operation == Operator::LessEqual) return order <= 0;
+    if (operation == Operator::Greater) return order > 0;
+    if (operation == Operator::GreaterEqual) return order >= 0;
     throw std::runtime_error("Unknown comparison operator");
 }
 

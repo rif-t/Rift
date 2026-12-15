@@ -1,5 +1,6 @@
 #include "interpreter.h"
 #include "interpreter_internal.h"
+#include "operator_utils.h"
 
 #include <cmath>
 #include <algorithm>
@@ -246,7 +247,7 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
     case Expression::Type::Unary: {
         RuntimeValue value = evaluate(*expression.left);
         if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
-        if (expression.operation == "!") return !requireBoolean(value, "Logical negation operand");
+        if (operationOf(expression) == Operator::LogicalNot) return !requireBoolean(value, "Logical negation operand");
         if (std::holds_alternative<float>(value)) return -std::get<float>(value);
         if (std::holds_alternative<double>(value)) return -std::get<double>(value);
         if (std::holds_alternative<Decimal>(value)) { auto decimal = std::get<Decimal>(value); if (!(decimal.coefficient == UInt128{})) decimal.negative = !decimal.negative; return decimal; }
@@ -258,14 +259,15 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
     case Expression::Type::Binary: {
         RuntimeValue l = evaluate(*expression.left);
         if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
-        if (expression.operation == "&&") {
+        const Operator operation = operationOf(expression);
+        if (operation == Operator::LogicalAnd) {
             const bool leftBool = requireBoolean(l, "Logical AND operand");
             if (!leftBool) return false;
             RuntimeValue right = evaluate(*expression.right);
             if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
             return requireBoolean(right, "Logical AND operand");
         }
-        if (expression.operation == "||") {
+        if (operation == Operator::LogicalOr) {
             const bool leftBool = requireBoolean(l, "Logical OR operand");
             if (leftBool) return true;
             RuntimeValue right = evaluate(*expression.right);
@@ -274,11 +276,11 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
         }
         RuntimeValue r = evaluate(*expression.right);
         if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
-        if (expression.operation == "==" || expression.operation == "!=" || expression.operation == "<" ||
-            expression.operation == "<=" || expression.operation == ">" || expression.operation == ">=") {
-            return compareValues(l, r, expression.operation);
+        if (operation == Operator::Equal || operation == Operator::NotEqual || operation == Operator::Less ||
+            operation == Operator::LessEqual || operation == Operator::Greater || operation == Operator::GreaterEqual) {
+            return compareValues(l, r, operation);
         }
-        if (expression.operation == "+" &&
+        if (operation == Operator::Add &&
             (std::holds_alternative<std::u16string>(l) || std::holds_alternative<char16_t>(l)) &&
             (std::holds_alternative<std::u16string>(r) || std::holds_alternative<char16_t>(r))) {
             const auto toUtf16 = [](const RuntimeValue& value) {
@@ -287,7 +289,7 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             };
             return toUtf16(l) + toUtf16(r);
         }
-        return applyNumericArithmetic(expression.operation, l, r);
+        return applyNumericArithmetic(operation, l, r);
     }
     case Expression::Type::Conditional: {
         RuntimeValue conditionValue = evaluate(*expression.left);
