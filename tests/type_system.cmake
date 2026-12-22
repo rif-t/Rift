@@ -144,6 +144,19 @@ func main() {
 }
 ]=] 0 "uint64 5000000000\n")
 
+run_rift_case(auto_types_inferred_from_any [=[using std
+using std.types
+func main() {
+    source: any = 42
+    scalar := source
+    scalar += 2
+    arraySource: any = [1, 2]
+    inferredArray := arraySource
+    println(type_of(scalar), " ", scalar)
+    println(type_of(inferredArray), " ", inferredArray, " ", arraySource)
+}
+]=] 0 "int 44\nint[] [1, 2] [1, 2]\n")
+
 run_rift_case(conditional_numeric_promotion [=[using std
 using std.types
 func main() {
@@ -241,6 +254,11 @@ func main() {
     println("{}", from_type_name)
 }
 ]=] 0 "int16 2 32767\nuint64\n")
+
+run_rift_case(user_function_name_does_not_resolve_as_builtin [=[using std
+func to_int32(value: int) -> int { return value + 10 }
+func main() { println(to_int32(5)) }
+]=] 0 "15\n")
 
 run_rift_case(decimal_minimum_boundary [=[using std
 using std.types

@@ -124,6 +124,21 @@ func main() {
 }
 ]=] 0 "1\n")
 
+run_rift_case(named_loop_members_in_nested_loop [=[using std
+func main() {
+    total := 0
+    outer: for i := 0; i < 3; i++ {
+        outer.limit = 3
+        for j := 0; j < 3; j++ {
+            loop.limit = 3
+            total += outer.iteration + loop.iteration
+            if outer.iteration == outer.limit && loop.iteration == 1 { outer.break }
+        }
+    }
+    println("{}", total)
+}
+]=] 0 "25\n")
+
 run_rift_case_contains(for_rejects_unknown_loop_target [=[func main() {
     for true { missing.break }
 }

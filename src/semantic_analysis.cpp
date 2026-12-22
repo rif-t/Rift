@@ -1,4 +1,6 @@
 #include "semantic_analysis.h"
+#include "operator_utils.h"
+#include "builtin_utils.h"
 
 #include <algorithm>
 #include <limits>
@@ -51,13 +53,13 @@ const LoopInfo& requireLoopTarget(const std::string& target, const LoopStack& lo
     throw std::runtime_error("Unknown active loop: " + target);
 }
 
-std::string promotedNumericType(const std::string& left, const std::string& right, const std::string& operation = "")
+std::string promotedNumericType(const std::string& left, const std::string& right, Operator operation = Operator::None)
 {
     if (left == "any" || right == "any") return "any";
     if (left == "decimal" || right == "decimal") return "decimal";
     if (left == "double" || right == "double") return "double";
     if (left == "float" || right == "float") return "float";
-    if (operation == "^") return left;
+    if (operation == Operator::Power) return left;
     const bool unsignedResult = left.starts_with("uint") || right.starts_with("uint");
     const unsigned leftBits = left == "int" ? 32 : static_cast<unsigned>(std::stoi(left.substr(left.starts_with("uint") ? 4 : 3)));
     const unsigned rightBits = right == "int" ? 32 : static_cast<unsigned>(std::stoi(right.substr(right.starts_with("uint") ? 4 : 3)));
@@ -234,10 +236,15 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
     case Expression::Type::Member: {
         if (e.left->type == Expression::Type::Identifier &&
             (e.name == "iteration" || e.name == "limit" || e.name == "break" || e.name == "continue" || e.name == "restart")) {
-            if (e.name == "iteration" || e.name == "limit") { requireLoopTarget(e.left->name, loopStack); return "uint64"; }
+            if (e.name == "iteration" || e.name == "limit") {
+                requireLoopTarget(e.left->name, loopStack);
+                setFastCall(e, e.name == "iteration" ? FastCall::LoopIteration : FastCall::LoopLimit);
+                return "uint64";
+            }
             if (e.name == "break" || e.name == "continue" || e.name == "restart") {
                 const auto& loop = requireLoopTarget(e.left->name, loopStack);
                 if (e.name == "restart" && !loop.supportsRestartSkip) throw std::runtime_error("restart is only available for for loops");
+                setFastCall(e, e.name == "break" ? FastCall::LoopBreak : e.name == "continue" ? FastCall::LoopContinue : FastCall::LoopRestart);
                 return "void";
             }
         }
@@ -251,25 +258,29 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
             const std::string member = e.name.substr(dot + 1);
             if (member == "iteration" || member == "limit") {
                 requireLoopTarget(target, loopStack);
+                setFastCall(e, member == "iteration" ? FastCall::LoopIteration : FastCall::LoopLimit);
                 return "uint64";
             }
             if (member == "break" || member == "continue" || member == "restart") {
                 const auto& loop = requireLoopTarget(target, loopStack);
                 if (member == "restart" && !loop.supportsRestartSkip)
                     throw std::runtime_error("restart is only available for for loops");
+                setFastCall(e, member == "break" ? FastCall::LoopBreak : member == "continue" ? FastCall::LoopContinue : FastCall::LoopRestart);
                 return "void";
             }
         }
         for (auto s = scopes.rbegin(); s != scopes.rend(); ++s)
             if (auto it = s->find(e.name); it != s->end()) {
                 activeAnalysis->expressions[&e].localSlot = it->second.slot;
+                setFastLocalSlot(e, it->second.slot);
                 return it->second.type;
             }
         throw std::runtime_error("Undefined variable: " + e.name);
     case Expression::Type::Unary: {
         const auto type = expressionType(*e.left, scopes, functions, program, loopStack);
-        if (e.operation == "!") { if (type != "bool" && type != "any") throw std::runtime_error("Logical negation requires bool"); return "bool"; }
-        if (e.operation == "-" && type.starts_with("uint")) throw std::runtime_error("Unsigned integer values cannot be negated");
+        const Operator operation = operationOf(e);
+        if (operation == Operator::LogicalNot) { if (type != "bool" && type != "any") throw std::runtime_error("Logical negation requires bool"); return "bool"; }
+        if (operation == Operator::Subtract && type.starts_with("uint")) throw std::runtime_error("Unsigned integer values cannot be negated");
         if (!numeric(type))
             throw std::runtime_error("Unary numeric operator requires a number");
         return type;
@@ -277,25 +288,27 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
     case Expression::Type::Binary: {
         auto l = expressionType(*e.left, scopes, functions, program, loopStack);
         auto r = expressionType(*e.right, scopes, functions, program, loopStack);
-        if (e.operation == "&&" || e.operation == "||") {
+        const Operator operation = operationOf(e);
+        if (operation == Operator::LogicalAnd || operation == Operator::LogicalOr) {
             if ((l != "bool" && l != "any") || (r != "bool" && r != "any")) throw std::runtime_error("Logical operators require bool operands");
             return "bool";
         }
-        if (e.operation == "==" || e.operation == "!=" || e.operation == "<" || e.operation == "<=" || e.operation == ">" || e.operation == ">=") {
+        if (operation == Operator::Equal || operation == Operator::NotEqual || operation == Operator::Less ||
+            operation == Operator::LessEqual || operation == Operator::Greater || operation == Operator::GreaterEqual) {
             const bool bothNumeric = numeric(l) && numeric(r);
             const bool bothAny = l == "any" || r == "any";
             const bool sameComparable = l == r && (l == "string" || l == "char" || l == "bool");
             if (!bothNumeric && !bothAny && !sameComparable)
                 throw std::runtime_error("Comparison operands must have compatible types, got " + l + " and " + r);
-            if (l == "bool" && (e.operation != "==" && e.operation != "!="))
+            if (l == "bool" && operation != Operator::Equal && operation != Operator::NotEqual)
                 throw std::runtime_error("Boolean values support equality comparisons only");
             return "bool";
         }
-        if (e.operation == "+" && (l == "string" || l == "char") && (r == "string" || r == "char")) return "string";
+        if (operation == Operator::Add && (l == "string" || l == "char") && (r == "string" || r == "char")) return "string";
         const bool ln = numeric(l);
         const bool rn = numeric(r);
         if (!ln || !rn) throw std::runtime_error("Arithmetic operators require numeric operands");
-        return promotedNumericType(l, r, e.operation);
+        return promotedNumericType(l, r, operation);
     }
     case Expression::Type::Conditional: {
         const auto conditionType = expressionType(*e.left, scopes, functions, program, loopStack);
@@ -319,6 +332,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
                     throw std::runtime_error("Cannot mutate const array: " + e.left->name);
             if (arrayType(receiver) && !assignable(arrayElementType(receiver), argumentTypes[0]))
                 throw std::runtime_error("Cannot append " + argumentTypes[0] + " to " + receiver);
+            setFastCall(e, FastCall::Append);
             return "void";
         }
         if (e.name.ends_with(".skip") || e.name.ends_with(".break_if")) {
@@ -329,6 +343,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
             if (isSkip && !loop.supportsRestartSkip) throw std::runtime_error("skip is only available for for loops");
             if (isSkip && !integerType(argumentTypes[0])) throw std::runtime_error("loop.skip expects a non-negative integer count");
             if (!isSkip && argumentTypes[0] != "bool" && argumentTypes[0] != "any") throw std::runtime_error("loop.break_if expects bool");
+            setFastCall(e, isSkip ? FastCall::LoopSkip : FastCall::LoopBreakIf);
             return "void";
         }
         const std::string builtin = resolveTypeBuiltin(e.name, program);
@@ -342,6 +357,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
                 }
             }
             const std::string result = validateTypeBuiltin(builtin, argumentTypes);
+            setFastCall(e, fastCallFromTypeBuiltin(builtin));
             if ((builtin == "max_value" || builtin == "min_value") && !e.arguments.empty() &&
                 e.arguments[0]->type == Expression::Type::TypeName)
                 return e.arguments[0]->name == "char" || e.arguments[0]->name == "string" ? "int" : e.arguments[0]->name;
@@ -351,6 +367,7 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
         if (candidates.empty()) throw std::runtime_error("Undefined function: " + e.name);
         const Function* f = selectOverload(e.name, candidates, argumentTypes);
         activeAnalysis->expressions[&e].resolvedFunction = f;
+        setFastFunction(e, f);
         return f->returnType.empty() ? "void" : f->returnType;
     }
     }
@@ -360,6 +377,10 @@ std::string inferExpressionType(const Expression& e, Types& scopes, const Functi
 std::string expressionType(const Expression& e, Types& scopes, const Functions& functions, const Program& program, const LoopStack& loopStack)
 {
     try {
+        if (e.type == Expression::Type::Call) setFastFunction(e, nullptr);
+        if (e.type == Expression::Type::Identifier) setFastLocalSlot(e, static_cast<std::size_t>(-1));
+        if (e.type == Expression::Type::Call || e.type == Expression::Type::Identifier || e.type == Expression::Type::Member)
+            setFastCall(e, FastCall::None);
         auto type = inferExpressionType(e, scopes, functions, program, loopStack);
         activeAnalysis->expressions[&e].resolvedType = type;
         return type;
@@ -413,6 +434,7 @@ void checkStatements(const std::vector<Statement>& statements, Types& scopes, co
                 activeAnalysis->scopeSlots[&statements].push_back(slot);
             }
         } else if (s.type == Statement::Type::Assignment) {
+            const Operator operation = operationOf(s);
             if (s.name.ends_with(".limit")) {
                 const std::string targetName = s.name.substr(0, s.name.size() - 6);
                 requireLoopTarget(targetName, loopStack);
@@ -437,18 +459,18 @@ void checkStatements(const std::vector<Statement>& statements, Types& scopes, co
                     if (!arrayType(element)) throw std::runtime_error("Cannot index a non-array value");
                     element = arrayElementType(element);
                 }
-                if (s.operation != "=" || !s.expression) throw std::runtime_error("Array elements support simple assignment only");
+                if (operation != Operator::Assign || !s.expression) throw std::runtime_error("Array elements support simple assignment only");
                 const auto source = expressionType(*s.expression, scopes, functions, program, loopStack);
                 if (!assignable(element, source)) throw std::runtime_error("Cannot assign " + source + " to array element " + element);
                 continue;
             }
             if (s.expression) {
                 const auto source = expressionType(*s.expression, scopes, functions, program, loopStack);
-                if (s.operation == "=" && !assignable(target, source)) throw std::runtime_error("Cannot assign " + source + " to " + target);
-                const bool stringConcatenation = s.operation == "+" && target == "string" && (source == "string" || source == "char");
-                if (s.operation != "=" && !stringConcatenation && (!numeric(target) || !numeric(source)))
+                if (operation == Operator::Assign && !assignable(target, source)) throw std::runtime_error("Cannot assign " + source + " to " + target);
+                const bool stringConcatenation = operation == Operator::Add && target == "string" && (source == "string" || source == "char");
+                if (operation != Operator::Assign && !stringConcatenation && (!numeric(target) || !numeric(source)))
                     throw std::runtime_error("Compound arithmetic assignment requires numeric operands");
-            } else if (s.operation != "=" && !numeric(target)) {
+            } else if (operation != Operator::Assign && !numeric(target)) {
                 throw std::runtime_error("Increment and decrement require a numeric variable");
             }
         } else if (s.type == Statement::Type::Print) {

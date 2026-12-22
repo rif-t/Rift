@@ -1,5 +1,7 @@
 #include "interpreter.h"
 #include "interpreter_internal.h"
+#include "operator_utils.h"
+#include "builtin_utils.h"
 
 #include <cmath>
 #include <algorithm>
@@ -7,6 +9,7 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace rift {
 
@@ -70,53 +73,68 @@ std::size_t typeSize(const std::string& type)
     throw std::runtime_error("std.types.sizeof does not support type '" + type + "'");
 }
 
-RuntimeValue typeBuiltin(const std::string& name, const std::vector<RuntimeValue>& args)
+RuntimeValue typeBuiltin(FastCall call, const std::vector<RuntimeValue>& args)
 {
-    const auto requireCount = [&args, &name](std::size_t count) {
-        if (args.size() != count) throw std::runtime_error("std.types." + name + " expects " + std::to_string(count) + " argument(s)");
+    const std::string_view name = typeBuiltinName(call);
+    const auto requireCount = [&args, name](std::size_t count) {
+        if (args.size() != count) throw std::runtime_error("std.types." + std::string(name) + " expects " + std::to_string(count) + " argument(s)");
     };
     const auto requireType = [&args]() -> std::string {
         if (!std::holds_alternative<std::string>(args[0])) throw std::runtime_error("Expected a type name or string");
         return std::get<std::string>(args[0]);
     };
-    if (name == "to_string") { requireCount(1); return utf8ToUtf16(stringify(args[0])); }
-    if (name == "type_of" || name == "typeof") { requireCount(1); return valueType(args[0]); }
-    if (name == "is_integer") { requireCount(1); return std::holds_alternative<WideInteger>(args[0]); }
-    if (name == "is_numeric") { requireCount(1); return std::holds_alternative<WideInteger>(args[0]) || std::holds_alternative<float>(args[0]) || std::holds_alternative<double>(args[0]) || std::holds_alternative<Decimal>(args[0]); }
-    if (name == "is_bool") { requireCount(1); return std::holds_alternative<bool>(args[0]); }
-    if (name == "size_of" || name == "sizeof") {
+    if (call == FastCall::ToString) { requireCount(1); return utf8ToUtf16(stringify(args[0])); }
+    if (isTypeOfBuiltin(call)) { requireCount(1); return valueType(args[0]); }
+    if (call == FastCall::IsInteger) { requireCount(1); return std::holds_alternative<WideInteger>(args[0]); }
+    if (call == FastCall::IsNumeric) { requireCount(1); return std::holds_alternative<WideInteger>(args[0]) || std::holds_alternative<float>(args[0]) || std::holds_alternative<double>(args[0]) || std::holds_alternative<Decimal>(args[0]); }
+    if (call == FastCall::IsBool) { requireCount(1); return std::holds_alternative<bool>(args[0]); }
+    if (call == FastCall::SizeOf || call == FastCall::Sizeof) {
         requireCount(1);
         const std::string type = std::holds_alternative<std::string>(args[0]) ? requireType() : valueType(args[0]);
         return WideInteger{UInt128{0, typeSize(type)}, false, true};
     }
-    if (name == "max_value" || name == "min_value") {
+    if (call == FastCall::MaxValue || call == FastCall::MinValue) {
         requireCount(1);
+        const bool maximum = call == FastCall::MaxValue;
         const std::string type = std::holds_alternative<std::string>(args[0]) ? requireType() : valueType(args[0]);
-        if (type == "bool") return name == "max_value";
-        if (type == "char") return WideInteger{UInt128{0, name == "max_value" ? 0xffffu : 0u}, false, true};
-        if (type == "string") return WideInteger{UInt128{0, name == "max_value" ? UINT32_MAX : 0u}, false, true};
-        if (type == "float") return name == "max_value" ? std::numeric_limits<float>::max() : -std::numeric_limits<float>::max();
-        if (type == "double") return name == "max_value" ? std::numeric_limits<double>::max() : -std::numeric_limits<double>::max();
-        if (type == "decimal") return Decimal{{name == "max_value" ? (UINT64_C(1) << 63) - 1 : UINT64_C(1) << 63, name == "max_value" ? UINT64_MAX : 0}, name == "min_value", 0};
+        if (type == "bool") return maximum;
+        if (type == "char") return WideInteger{UInt128{0, maximum ? 0xffffu : 0u}, false, true};
+        if (type == "string") return WideInteger{UInt128{0, maximum ? UINT32_MAX : 0u}, false, true};
+        if (type == "float") return maximum ? std::numeric_limits<float>::max() : -std::numeric_limits<float>::max();
+        if (type == "double") return maximum ? std::numeric_limits<double>::max() : -std::numeric_limits<double>::max();
+        if (type == "decimal") return Decimal{{maximum ? (UINT64_C(1) << 63) - 1 : UINT64_C(1) << 63, maximum ? UINT64_MAX : 0}, !maximum, 0};
         bool isUnsigned = type.starts_with("uint");
-        if (type == "int") return integerFromBits(32, false, name == "min_value", name == "max_value");
+        if (type == "int") return integerFromBits(32, false, !maximum, maximum);
         if (type != "uint8" && type != "uint16" && type != "uint32" && type != "uint64" && type != "uint128" &&
             type != "int8" && type != "int16" && type != "int32" && type != "int64" && type != "int128")
             throw std::runtime_error("Unknown numeric type: " + type);
         const unsigned bits = static_cast<unsigned>(std::stoi(type.substr(isUnsigned ? 4 : 3)));
-        return integerFromBits(bits, isUnsigned, name == "min_value", name == "max_value");
+        return integerFromBits(bits, isUnsigned, !maximum, maximum);
     }
-    if (name.starts_with("to_uint") || name.starts_with("to_int")) {
+    std::string_view conversionType;
+    switch (call) {
+    case FastCall::ToInt: conversionType = "int"; break;
+    case FastCall::ToUint: conversionType = "uint32"; break;
+    case FastCall::ToFloat: conversionType = "float"; break;
+    case FastCall::ToDouble: conversionType = "double"; break;
+    case FastCall::ToDecimal: conversionType = "decimal"; break;
+    case FastCall::ToInt8: conversionType = "int8"; break;
+    case FastCall::ToInt16: conversionType = "int16"; break;
+    case FastCall::ToInt32: conversionType = "int32"; break;
+    case FastCall::ToInt64: conversionType = "int64"; break;
+    case FastCall::ToInt128: conversionType = "int128"; break;
+    case FastCall::ToUInt8: conversionType = "uint8"; break;
+    case FastCall::ToUInt16: conversionType = "uint16"; break;
+    case FastCall::ToUInt32: conversionType = "uint32"; break;
+    case FastCall::ToUInt64: conversionType = "uint64"; break;
+    case FastCall::ToUInt128: conversionType = "uint128"; break;
+    default: break;
+    }
+    if (!conversionType.empty()) {
         requireCount(1);
-        const std::string type = name == "to_int" ? "int" : name == "to_uint" ? "uint32" : name.substr(3);
-        return validateValue(args[0], type, "conversion");
+        return validateValue(args[0], std::string(conversionType), "conversion");
     }
-    if (name == "to_float" || name == "to_double" || name == "to_decimal") {
-        requireCount(1);
-        const std::string type = name.substr(3);
-        return validateValue(args[0], type, "conversion");
-    }
-    throw std::runtime_error("Unknown std.types function: " + name);
+    throw std::runtime_error("Unknown std.types function: " + std::string(name));
 }
 }
 
@@ -163,32 +181,33 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
     }
     case Expression::Type::Identifier: {
         const auto dot = expression.name.rfind('.');
-        if (dot != std::string::npos) {
-            const std::string target = expression.name.substr(0, dot);
-            const std::string member = expression.name.substr(dot + 1);
+        const FastCall loopMember = dot != std::string::npos ? fastCallOf(expression) : FastCall::None;
+        if (isLoopMember(loopMember)) {
+            const std::string_view target(expression.name.data(), dot);
+            const std::string_view member = loopMemberName(loopMember);
             auto state = loopStates_.rbegin();
             if (target == "loop") {
-                if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop." + member + "'");
-            } else if (member == "iteration" || member == "limit" || member == "break" || member == "continue" || member == "restart") {
-                while (state != loopStates_.rend() && state->name != target) ++state;
-                if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + target + "'");
+                if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop." + std::string(member) + "'");
+            } else {
+                while (state != loopStates_.rend() && std::string_view(state->name) != target) ++state;
+                if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + std::string(target) + "'");
             }
-            if (member == "iteration") return WideInteger{UInt128{0, state->iterations}, false, true, 64};
-            if (member == "limit") {
+            if (loopMember == FastCall::LoopIteration) return WideInteger{UInt128{0, state->iterations}, false, true, 64};
+            if (loopMember == FastCall::LoopLimit) {
                 if (!state->limit) throw std::runtime_error("Loop has no iteration limit");
                 return WideInteger{UInt128{0, *state->limit}, false, true, 64};
             }
-            const std::string signalTarget = target == "loop" ? "" : target;
-            if (member == "break") { flow_.type = ExecutionFlow::Type::Break; flow_.target = signalTarget; return std::monostate{}; }
-            if (member == "continue") { flow_.type = ExecutionFlow::Type::Continue; flow_.target = signalTarget; return std::monostate{}; }
-            if (member == "restart") {
+            const std::string signalTarget = target == "loop" ? "" : std::string(target);
+            if (loopMember == FastCall::LoopBreak) { flow_.type = ExecutionFlow::Type::Break; flow_.target = signalTarget; return std::monostate{}; }
+            if (loopMember == FastCall::LoopContinue) { flow_.type = ExecutionFlow::Type::Continue; flow_.target = signalTarget; return std::monostate{}; }
+            if (loopMember == FastCall::LoopRestart) {
                 if (!state->supportsRestartSkip) throw std::runtime_error("restart is only available for for loops");
                 flow_.type = ExecutionFlow::Type::Restart;
                 flow_.target = signalTarget;
                 return std::monostate{};
             }
         }
-        const auto slot = analysis_->expressions.at(&expression).localSlot;
+        const auto slot = fastLocalSlotOf(expression);
         if (slot == static_cast<std::size_t>(-1)) throw std::runtime_error("Undefined variable: " + expression.name);
         if (std::holds_alternative<std::monostate>(locals()[slot].value)) throw std::runtime_error("Variable used before initialization: " + expression.name);
         return cloneValue(locals()[slot].value);
@@ -215,26 +234,26 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             if (!array || !*array) throw std::runtime_error("length requires an array");
             return WideInteger{UInt128{0, (*array)->elements.size()}, false, false};
         }
-        if (expression.left->type == Expression::Type::Identifier &&
-            (expression.name == "iteration" || expression.name == "limit" || expression.name == "break" || expression.name == "continue" || expression.name == "restart")) {
+        const FastCall loopMember = fastCallOf(expression);
+        if (expression.left->type == Expression::Type::Identifier && isLoopMember(loopMember)) {
             const std::string& target = expression.left->name;
-            const std::string& member = expression.name;
+            const std::string_view member = loopMemberName(loopMember);
             auto state = loopStates_.rbegin();
             if (target == "loop") {
-                if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop." + member + "'");
+                if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop." + std::string(member) + "'");
             } else {
                 while (state != loopStates_.rend() && state->name != target) ++state;
                 if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + target + "'");
             }
-            if (member == "iteration") return WideInteger{UInt128{0, state->iterations}, false, true, 64};
-            if (member == "limit") {
+            if (loopMember == FastCall::LoopIteration) return WideInteger{UInt128{0, state->iterations}, false, true, 64};
+            if (loopMember == FastCall::LoopLimit) {
                 if (!state->limit) throw std::runtime_error("Loop has no iteration limit");
                 return WideInteger{UInt128{0, *state->limit}, false, true, 64};
             }
             const std::string signalTarget = target == "loop" ? "" : target;
-            if (member == "break") { flow_.type = ExecutionFlow::Type::Break; flow_.target = signalTarget; return std::monostate{}; }
-            if (member == "continue") { flow_.type = ExecutionFlow::Type::Continue; flow_.target = signalTarget; return std::monostate{}; }
-            if (member == "restart") {
+            if (loopMember == FastCall::LoopBreak) { flow_.type = ExecutionFlow::Type::Break; flow_.target = signalTarget; return std::monostate{}; }
+            if (loopMember == FastCall::LoopContinue) { flow_.type = ExecutionFlow::Type::Continue; flow_.target = signalTarget; return std::monostate{}; }
+            if (loopMember == FastCall::LoopRestart) {
                 if (!state->supportsRestartSkip) throw std::runtime_error("restart is only available for for loops");
                 flow_.type = ExecutionFlow::Type::Restart;
                 flow_.target = signalTarget;
@@ -246,7 +265,7 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
     case Expression::Type::Unary: {
         RuntimeValue value = evaluate(*expression.left);
         if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
-        if (expression.operation == "!") return !requireBoolean(value, "Logical negation operand");
+        if (operationOf(expression) == Operator::LogicalNot) return !requireBoolean(value, "Logical negation operand");
         if (std::holds_alternative<float>(value)) return -std::get<float>(value);
         if (std::holds_alternative<double>(value)) return -std::get<double>(value);
         if (std::holds_alternative<Decimal>(value)) { auto decimal = std::get<Decimal>(value); if (!(decimal.coefficient == UInt128{})) decimal.negative = !decimal.negative; return decimal; }
@@ -258,14 +277,15 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
     case Expression::Type::Binary: {
         RuntimeValue l = evaluate(*expression.left);
         if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
-        if (expression.operation == "&&") {
+        const Operator operation = operationOf(expression);
+        if (operation == Operator::LogicalAnd) {
             const bool leftBool = requireBoolean(l, "Logical AND operand");
             if (!leftBool) return false;
             RuntimeValue right = evaluate(*expression.right);
             if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
             return requireBoolean(right, "Logical AND operand");
         }
-        if (expression.operation == "||") {
+        if (operation == Operator::LogicalOr) {
             const bool leftBool = requireBoolean(l, "Logical OR operand");
             if (leftBool) return true;
             RuntimeValue right = evaluate(*expression.right);
@@ -274,20 +294,23 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
         }
         RuntimeValue r = evaluate(*expression.right);
         if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
-        if (expression.operation == "==" || expression.operation == "!=" || expression.operation == "<" ||
-            expression.operation == "<=" || expression.operation == ">" || expression.operation == ">=") {
-            return compareValues(l, r, expression.operation);
+        if (operation == Operator::Equal || operation == Operator::NotEqual || operation == Operator::Less ||
+            operation == Operator::LessEqual || operation == Operator::Greater || operation == Operator::GreaterEqual) {
+            return compareValues(l, r, operation);
         }
-        if (expression.operation == "+" &&
+        if (operation == Operator::Add &&
             (std::holds_alternative<std::u16string>(l) || std::holds_alternative<char16_t>(l)) &&
             (std::holds_alternative<std::u16string>(r) || std::holds_alternative<char16_t>(r))) {
-            const auto toUtf16 = [](const RuntimeValue& value) {
-                if (const auto* string = std::get_if<std::u16string>(&value)) return *string;
-                return std::u16string(1, std::get<char16_t>(value));
-            };
-            return toUtf16(l) + toUtf16(r);
+            std::u16string combined;
+            if (auto* text = std::get_if<std::u16string>(&l)) combined = std::move(*text);
+            else combined.push_back(std::get<char16_t>(l));
+            if (const auto* text = std::get_if<std::u16string>(&r)) {
+                combined.reserve(combined.size() + text->size());
+                combined.append(*text);
+            } else combined.push_back(std::get<char16_t>(r));
+            return combined;
         }
-        return applyNumericArithmetic(expression.operation, l, r);
+        return applyNumericArithmetic(operation, l, r);
     }
     case Expression::Type::Conditional: {
         RuntimeValue conditionValue = evaluate(*expression.left);
@@ -301,10 +324,11 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
         return result;
     }
     case Expression::Type::Call: {
-        if (expression.name == "append") {
+        const FastCall fastCall = fastCallOf(expression);
+        if (fastCall == FastCall::Append) {
             if (!expression.left || expression.left->type != Expression::Type::Identifier || expression.arguments.size() != 1)
                 throw std::runtime_error("append expects one array variable and one value");
-            const auto slot = analysis_->expressions.at(expression.left.get()).localSlot;
+            const auto slot = fastLocalSlotOf(*expression.left);
             if (slot == static_cast<std::size_t>(-1)) throw std::runtime_error("Undefined array: " + expression.left->name);
             auto& variable = locals()[slot];
             if (variable.isConst) throw std::runtime_error("Cannot mutate const array: " + expression.left->name);
@@ -324,9 +348,10 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             (*array)->elements.push_back(std::move(item));
             return std::monostate{};
         }
-        if (expression.name.ends_with(".skip") || expression.name.ends_with(".break_if")) {
-            const bool isSkip = expression.name.ends_with(".skip");
-            const std::string target = expression.name.substr(0, expression.name.rfind('.'));
+        if (fastCall == FastCall::LoopSkip || fastCall == FastCall::LoopBreakIf) {
+            const bool isSkip = fastCall == FastCall::LoopSkip;
+            const auto dot = expression.name.rfind('.');
+            const std::string_view target(expression.name.data(), dot);
             if (expression.arguments.size() != 1) throw std::runtime_error("Loop control expects exactly one argument");
             RuntimeValue argument = evaluate(*expression.arguments.front());
             if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
@@ -334,8 +359,8 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             if (target == "loop") {
                 if (state == loopStates_.rend()) throw std::runtime_error("No active loop for 'loop' control");
             } else {
-                while (state != loopStates_.rend() && state->name != target) ++state;
-                if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + target + "'");
+                while (state != loopStates_.rend() && std::string_view(state->name) != target) ++state;
+                if (state == loopStates_.rend()) throw std::runtime_error("No active loop named '" + std::string(target) + "'");
             }
             if (isSkip) {
                 if (!state->supportsRestartSkip) throw std::runtime_error("skip is only available for for loops");
@@ -346,46 +371,31 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
             }
             if (requireBoolean(argument, "loop.break_if argument")) {
                 flow_.type = ExecutionFlow::Type::Break;
-                flow_.target = target == "loop" ? "" : target;
+                flow_.target = target == "loop" ? "" : std::string(target);
                 return std::monostate{};
             }
             return std::monostate{};
         }
-        std::string builtinName;
-        const std::string explicitPrefix = "std.types.";
-            if (expression.name.starts_with(explicitPrefix)) {
-            builtinName = expression.name.substr(explicitPrefix.size());
-        } else if (expression.name.starts_with("types.") &&
-                   std::find(usingNamespaces_.begin(), usingNamespaces_.end(), "std") != usingNamespaces_.end()) {
-            builtinName = expression.name.substr(6);
-        } else if (expression.name.find('.') == std::string::npos &&
-                   std::find(usingNamespaces_.begin(), usingNamespaces_.end(), "std.types") != usingNamespaces_.end()) {
-            static const std::vector<std::string> typeFunctions = {
-                "size_of", "sizeof", "max_value", "min_value", "to_string", "type_of", "typeof", "is_integer", "is_numeric", "is_bool",
-                "to_int8", "to_int16", "to_int32", "to_int64", "to_int128", "to_uint8", "to_uint16", "to_uint32", "to_uint64", "to_uint128",
-                "to_int", "to_uint", "to_float", "to_double", "to_decimal"
-            };
-            if (std::find(typeFunctions.begin(), typeFunctions.end(), expression.name) != typeFunctions.end()) builtinName = expression.name;
-        }
-        if (!builtinName.empty()) {
-            if ((builtinName == "type_of" || builtinName == "typeof") && expression.arguments.size() == 1 &&
+        if (isTypeBuiltin(fastCall)) {
+            if (isTypeOfBuiltin(fastCall) && expression.arguments.size() == 1 &&
                 expression.arguments[0]->type == Expression::Type::TypeName)
                 return expression.arguments[0]->name;
-            std::vector<RuntimeValue> arguments;
+            ArgumentBufferGuard argumentGuard{*this};
+            auto& arguments = argumentGuard.values;
             arguments.reserve(expression.arguments.size());
-            const bool inspectVariableType = (builtinName == "size_of" || builtinName == "sizeof" || builtinName == "type_of" || builtinName == "typeof") &&
+            const bool inspectVariableType = (fastCall == FastCall::SizeOf || fastCall == FastCall::Sizeof || isTypeOfBuiltin(fastCall)) &&
                 expression.arguments.size() == 1 &&
                 expression.arguments[0]->type == Expression::Type::Identifier;
             if (inspectVariableType) {
                 const auto& variableName = expression.arguments[0]->name;
                 bool foundVariable = false;
-                const auto slot = analysis_->expressions.at(expression.arguments[0].get()).localSlot;
+                const auto slot = fastLocalSlotOf(*expression.arguments[0]);
                 if (slot != static_cast<std::size_t>(-1)) {
                     const auto& variable = locals()[slot];
                     if (std::holds_alternative<std::monostate>(variable.value))
                         throw std::runtime_error("Variable used before initialization: " + variableName);
                     if (variable.type == "any") arguments.push_back(variable.value);
-                    else arguments.emplace_back(variable.type);
+                    else arguments.emplace_back(std::string(variable.type));
                     foundVariable = true;
                 }
                 if (!foundVariable) arguments.push_back(evaluate(*expression.arguments[0]));
@@ -395,18 +405,19 @@ RuntimeValue Interpreter::evaluateImpl(const Expression& expression)
                     if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
                 }
             }
-            if ((builtinName == "type_of" || builtinName == "typeof") && inspectVariableType && !arguments.empty() &&
+            if (isTypeOfBuiltin(fastCall) && inspectVariableType && !arguments.empty() &&
                 std::holds_alternative<std::string>(arguments[0])) return arguments[0];
-            RuntimeValue result = typeBuiltin(builtinName, arguments);
+            RuntimeValue result = typeBuiltin(fastCall, arguments);
             return result;
         }
-        std::vector<RuntimeValue> arguments;
+        ArgumentBufferGuard argumentGuard{*this};
+        auto& arguments = argumentGuard.values;
         arguments.reserve(expression.arguments.size());
         for (const auto& argument : expression.arguments) {
             arguments.push_back(evaluate(*argument));
             if (flow_.type != ExecutionFlow::Type::Normal) return std::monostate{};
         }
-        return callFunction(expression.name, arguments, analysis_->expressions.at(&expression).resolvedFunction);
+        return callFunction(expression.name, arguments, fastFunctionOf(expression));
     }
     }
     throw std::runtime_error("Unknown expression");

@@ -209,6 +209,74 @@ std::string integerProgram(const std::string& type)
     return "func main() { value: " + type + " = 1\nfor i := 0; i < 10000; i++ { value += i * 3 }\n}";
 }
 
+std::string recursionProgram()
+{
+    return R"(func descend(n: int) -> int {
+if n == 0 { return 0 }
+return descend(n - 1)
+}
+func main() { descend(250) })";
+}
+
+std::string nestedIntegerLoopsProgram()
+{
+    return R"(func main() {
+total := 0
+for i := 0; i < 80; i++ {
+for j := 0; j < 80; j++ { total += i * j }
+}
+})";
+}
+
+std::string doubleMathProgram()
+{
+    return R"(func main() {
+value: double = 1.25
+for i := 0; i < 500; i++ { value = value * 0.999 + 0.125 }
+})";
+}
+
+std::string numericConversionProgram()
+{
+    return R"(func main() {
+single: float = 0.0f
+wide: double = 0.0
+fixed: decimal = 0.0m
+for i := 0; i < 100; i++ {
+single += i
+wide += i
+fixed += i
+}
+})";
+}
+
+std::string stringBuildingProgram()
+{
+    return R"(func main() {
+value: string = ""
+for i := 0; i < 300; i++ { value += "rift" }
+})";
+}
+
+std::string int32ArrayProgram()
+{
+    return R"(func main() {
+values: int32[] = []
+for i := 0; i < 128; i++ { values.append((i * 37) % 128) }
+total: int32 = 0
+for i := 0; i < values.length; i++ { total += values[i] }
+for i := 0; i < values.length; i++ {
+for j := i + 1; j < values.length; j++ {
+if values[j] < values[i] {
+temp := values[i]
+values[i] = values[j]
+values[j] = temp
+}
+}
+}
+})";
+}
+
 std::string manyVariablesProgram(int count = 200)
 {
     std::string source = "func main() {\n";
@@ -337,9 +405,68 @@ int runBenchmarks()
     runWorkload("scope and variable lookup (250 frames)", lookupProgram(), 150);
     runWorkload("string concatenation (150 steps)", stringProgram(), 100);
     runWorkload("nested expressions (100 levels)", nestedExpressionProgram(), 300);
+    runWorkload("end-to-end recursion (250 calls)", recursionProgram(), 5);
+    runWorkload("end-to-end nested integer loops (80 x 80)", nestedIntegerLoopsProgram(), 3);
+    runWorkload("end-to-end double math (500 iterations)", doubleMathProgram(), 5);
+    runWorkload("end-to-end integer to float/double/decimal conversions (100 iterations)", numericConversionProgram(), 5);
+    runWorkload("end-to-end string building (300 appends)", stringBuildingProgram(), 3);
+    runWorkload("end-to-end int32 array fill, sum, and sort (128 items)", int32ArrayProgram(), 3);
     runWorkload("local reads and writes (10000 iterations)", localAccessProgram(), 3);
     runWorkload("nested shadowed scopes", shadowingProgram(), 100);
     runWorkload("loop control and returns (1000 iterations)", controlFlowProgram(), 5);
+    const std::string builtinDispatchProgram = R"(using std.types
+func main() {
+    total := 0
+    for i := 0; i < 100; i++ {
+        total += to_int32(size_of(int32)) + to_int32(max_value(int8))
+        if is_integer(i) && type_of(i) == "int32" { total++ }
+    }
+})";
+    runWorkload("end-to-end std.types builtin dispatch (100 loops)", builtinDispatchProgram, 5);
+    const auto preparedBuiltinDispatch = prepareProgram(parseSource(builtinDispatchProgram));
+    Interpreter builtinDispatchInterpreter;
+    measure("prepared std.types builtin dispatch (100 loops)", 5, [&] {
+        for (int i = 0; i < 5; ++i) builtinDispatchInterpreter.run(preparedBuiltinDispatch);
+    });
+    const std::string loopControlCallProgram = R"(using std
+func main() {
+    total := 0
+    for i := 0; i < 100; i++ {
+        total += i
+        loop.skip(0)
+        loop.break_if(i == 1000)
+    }
+})";
+    runWorkload("end-to-end loop control calls (100 loops)", loopControlCallProgram, 5);
+    const auto preparedLoopControlCalls = prepareProgram(parseSource(loopControlCallProgram));
+    Interpreter loopControlCallInterpreter;
+    measure("prepared loop control calls (100 loops)", 5, [&] {
+        for (int i = 0; i < 5; ++i) loopControlCallInterpreter.run(preparedLoopControlCalls);
+    });
+    const std::string loopMemberProgram = R"(func main() {
+    total := 0
+    outer : for i := 0; i < 10; i++ {
+        loop.limit = 10
+        for j := 0; j < 10; j++ {
+            loop.limit = 10
+            total += outer.iteration + loop.iteration
+            if loop.iteration == loop.limit { loop.break }
+        }
+    }
+})";
+    runWorkload("end-to-end loop member identifiers (100 loops)", loopMemberProgram, 5);
+    const auto preparedLoopMembers = prepareProgram(parseSource(loopMemberProgram));
+    Interpreter loopMemberInterpreter;
+    measure("prepared loop member identifiers (100 loops)", 5, [&] {
+        for (int i = 0; i < 5; ++i) loopMemberInterpreter.run(preparedLoopMembers);
+    });
+    const std::string appendProgram = R"(func main() {
+    values: int32[] = []
+    for i := 0; i < 300; i++ { values.append(i) }
+    total := 0
+    for i := 0; i < 300; i++ { total += values[i] }
+})";
+    runWorkload("end-to-end append builtin (300 items)", appendProgram, 5);
     runWorkload("int32 arithmetic (10000 iterations)", integerProgram("int32"), 3);
     runWorkload("int64 arithmetic (10000 iterations)", integerProgram("int64"), 3);
     runWorkload("int128 arithmetic (10000 iterations)", integerProgram("int128"), 3);

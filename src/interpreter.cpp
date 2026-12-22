@@ -1,28 +1,53 @@
 #include "interpreter.h"
 #include "interpreter_internal.h"
 #include "semantic_analysis.h"
+#include "operator_utils.h"
 
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace rift {
 
 using namespace rift::runtime;
 
 namespace {
-std::string inferType(const RuntimeValue& value)
+std::string_view retainRuntimeType(std::unique_ptr<std::unordered_set<std::string>>& ownedTypes, std::string type)
+{
+    if (!ownedTypes) ownedTypes = std::make_unique<std::unordered_set<std::string>>();
+    return *ownedTypes->insert(std::move(type)).first;
+}
+
+std::string_view inferType(const RuntimeValue& value, std::unique_ptr<std::unordered_set<std::string>>& ownedTypes)
 {
     if (const auto* integer = std::get_if<WideInteger>(&value)) {
         const unsigned bits = integer->bitWidth ? integer->bitWidth : 32;
-        if (integer->isUnsigned) return "uint" + std::to_string(bits);
-        return bits == 32 ? "int" : "int" + std::to_string(bits);
+        if (integer->isUnsigned) {
+            switch (bits) {
+            case 8: return "uint8";
+            case 16: return "uint16";
+            case 32: return "uint32";
+            case 64: return "uint64";
+            case 128: return "uint128";
+            default: return retainRuntimeType(ownedTypes, "uint" + std::to_string(bits));
+            }
+        }
+        switch (bits) {
+        case 8: return "int8";
+        case 16: return "int16";
+        case 32: return "int";
+        case 64: return "int64";
+        case 128: return "int128";
+        default: return retainRuntimeType(ownedTypes, "int" + std::to_string(bits));
+        }
     }
     if (std::holds_alternative<float>(value)) return "float";
     if (std::holds_alternative<double>(value)) return "double";
     if (std::holds_alternative<Decimal>(value)) return "decimal";
     if (std::holds_alternative<bool>(value)) return "bool";
-    if (const auto* array = std::get_if<std::shared_ptr<RuntimeArray>>(&value)) return (*array)->elementType + "[]";
+    if (const auto* array = std::get_if<std::shared_ptr<RuntimeArray>>(&value))
+        return retainRuntimeType(ownedTypes, (*array)->elementType + "[]");
     if (std::holds_alternative<std::u16string>(value)) return "string";
     if (std::holds_alternative<char16_t>(value)) return "char";
     throw std::runtime_error("Cannot infer a type from a void value");
@@ -64,7 +89,6 @@ void Interpreter::run(const PreparedProgram& prepared)
 void Interpreter::runValidated(const Program& program, const AnalysisResult& analysis)
 {
     analysis_ = &analysis;
-    usingNamespaces_ = program.usingNamespaces;
     const auto main = std::find_if(program.functions.begin(), program.functions.end(), [](const Function& function) { return function.name == "main"; });
     callFunction("main", {}, &*main);
 }
@@ -118,17 +142,24 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
             for (std::size_t i = 0; i < declaration.names.size(); ++i) {
                 const auto& name = declaration.names[i];
                 RuntimeValue value = std::monostate{};
-                std::string type = declaration.type;
+                std::string_view type = declaration.type;
                 if (!declaration.values.empty()) {
                     RuntimeValue evaluated = evaluate(*declaration.values[i]);
                     if (flow_.type != ExecutionFlow::Type::Normal) return;
-                    if (type == "auto") type = inferType(evaluated);
+                    if (type == "auto") {
+                        const auto& resolvedType = analysis_->expressions.at(declaration.values[i].get()).resolvedType;
+                        if (resolvedType == "any" || resolvedType == "void" || resolvedType == "type")
+                            type = inferType(evaluated, callFrames_[callDepth_ - 1]->ownedTypes);
+                        else
+                            type = resolvedType;
+                    }
                     value = validateValue(std::move(evaluated), type, name);
                 }
                 const auto slot = analysis_->declarationSlots.at(&declaration) + i;
-                locals()[slot] = {std::move(value), std::move(type), declaration.isConst};
+                locals()[slot] = {std::move(value), type, declaration.isConst};
             }
         } else if (statement.type == Statement::Type::Assignment) {
+            const Operator operation = operationOf(statement);
             if (statement.name.ends_with(".limit")) {
                 const std::string target = statement.name.substr(0, statement.name.size() - 6);
                 RuntimeValue evaluated = evaluate(*statement.expression);
@@ -168,13 +199,12 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
                 continue;
             }
             RuntimeValue value;
-            if (statement.operation == "=") {
+            if (operation == Operator::Assign) {
                 value = evaluate(*statement.expression);
                 if (flow_.type != ExecutionFlow::Type::Normal) return;
             } else {
-                RuntimeValue currentValue = variable.value;
-                if (std::holds_alternative<std::monostate>(currentValue)) throw std::runtime_error("Compound assignment to uninitialized variable: " + statement.name);
-                if (std::holds_alternative<bool>(currentValue)) throw std::runtime_error("Boolean variables do not support compound arithmetic assignment");
+                if (std::holds_alternative<std::monostate>(variable.value)) throw std::runtime_error("Compound assignment to uninitialized variable: " + statement.name);
+                if (std::holds_alternative<bool>(variable.value)) throw std::runtime_error("Boolean variables do not support compound arithmetic assignment");
                 RuntimeValue right;
                 if (statement.expression) {
                     right = evaluate(*statement.expression);
@@ -182,20 +212,25 @@ void Interpreter::executeStatements(const std::vector<Statement>& statements, bo
                 } else {
                     right = WideInteger{UInt128{0, 1}, false, false};
                 }
-                if (statement.operation == "+" && std::holds_alternative<std::u16string>(currentValue) &&
+                RuntimeValue currentValue = std::move(variable.value);
+                if (operation == Operator::Add && std::holds_alternative<std::u16string>(currentValue) &&
                     (std::holds_alternative<std::u16string>(right) || std::holds_alternative<char16_t>(right))) {
-                    std::u16string combined = std::get<std::u16string>(currentValue);
-                    if (const auto* text = std::get_if<std::u16string>(&right)) combined += *text;
+                    std::u16string combined = std::move(std::get<std::u16string>(currentValue));
+                    if (const auto* text = std::get_if<std::u16string>(&right)) {
+                        combined.reserve(combined.size() + text->size());
+                        combined.append(*text);
+                    }
                     else combined.push_back(std::get<char16_t>(right));
                     value = std::move(combined);
                 } else {
-                    value = applyNumericArithmetic(statement.operation, currentValue, right);
+                    value = applyNumericArithmetic(operation, currentValue, right);
                 }
             }
             value = validateValue(std::move(value), variable.type, statement.name);
             variable.value = std::move(value);
         } else if (statement.type == Statement::Type::Print) {
-            std::vector<RuntimeValue> values;
+            ArgumentBufferGuard argumentGuard{*this};
+            auto& values = argumentGuard.values;
             values.reserve(statement.arguments.size());
             for (const auto& argument : statement.arguments) {
                 values.push_back(evaluate(*argument));

@@ -2,9 +2,31 @@
 
 #include "integer.h"
 
+#include <cstdint>
 #include <string>
 
 namespace rift {
+
+enum class Operator : std::uint8_t
+{
+    None,
+    Assign,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Power,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    LogicalAnd,
+    LogicalOr,
+    LogicalNot
+};
 
 // Fixed-scale decimal: signed 128-bit coefficient with at most 18 fractional
 // digits. Arithmetic is exact unless division requires discarded digits.
@@ -23,5 +45,6 @@ struct Decimal
 };
 
 Decimal decimalArithmetic(const std::string& operation, Decimal left, Decimal right);
+Decimal decimalArithmetic(Operator operation, Decimal left, Decimal right);
 
 }

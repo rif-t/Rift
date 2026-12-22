@@ -4,9 +4,12 @@
 #include "semantic_analysis.h"
 
 #include <string>
+#include <string_view>
 #include <variant>
 #include <optional>
 #include <cstdint>
+#include <memory>
+#include <unordered_set>
 #include <vector>
 
 namespace rift {
@@ -25,7 +28,7 @@ private:
     RuntimeValue evaluate(const Expression& expression);
     RuntimeValue evaluateImpl(const Expression& expression);
 
-    struct Variable { RuntimeValue value; std::string type; bool isConst = false; };
+    struct Variable { RuntimeValue value; std::string_view type; bool isConst = false; };
     struct LoopState {
         std::string name;
         std::uint64_t iterations = 0;
@@ -38,14 +41,41 @@ private:
         std::string target;
         std::optional<RuntimeValue> returnValue;
     };
-    struct CallFrame { std::vector<Variable> locals; };
+    struct CallFrame {
+        std::vector<Variable> locals;
+        std::unique_ptr<std::unordered_set<std::string>> ownedTypes;
+    };
     struct CallFrameGuard {
         Interpreter& interpreter;
-        ~CallFrameGuard() { interpreter.callFrames_[--interpreter.callDepth_]->locals.clear(); }
+        ~CallFrameGuard()
+        {
+            auto& frame = *interpreter.callFrames_[interpreter.callDepth_ - 1];
+            frame.locals.clear();
+            if (frame.ownedTypes) frame.ownedTypes->clear();
+            --interpreter.callDepth_;
+        }
+    };
+    std::vector<RuntimeValue>& acquireArgumentBuffer()
+    {
+        if (argumentDepth_ == argumentBuffers_.size())
+            argumentBuffers_.push_back(std::make_unique<std::vector<RuntimeValue>>());
+        return *argumentBuffers_[argumentDepth_++];
+    }
+    struct ArgumentBufferGuard {
+        Interpreter& interpreter;
+        std::vector<RuntimeValue>& values;
+        explicit ArgumentBufferGuard(Interpreter& owner)
+            : interpreter(owner), values(owner.acquireArgumentBuffer()) {}
+        ~ArgumentBufferGuard()
+        {
+            values.clear();
+            --interpreter.argumentDepth_;
+        }
     };
     std::vector<std::unique_ptr<CallFrame>> callFrames_;
     std::size_t callDepth_ = 0;
-    std::vector<std::string> usingNamespaces_;
+    std::vector<std::unique_ptr<std::vector<RuntimeValue>>> argumentBuffers_;
+    std::size_t argumentDepth_ = 0;
     std::vector<LoopState> loopStates_;
     const AnalysisResult* analysis_ = nullptr;
     ExecutionFlow flow_;

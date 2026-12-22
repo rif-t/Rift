@@ -5,6 +5,7 @@ Desktop.ini
 # IDEs and editors
 .idea/
 .vscode/
+.vs/
 *.swp
 *.swo
 *~
@@ -32,6 +33,23 @@ out/
 target/
 coverage/
 *.exe
+
+# CMake and native compiler output
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.pch
+
+# Profiling and coverage output
+perf.data*
+*.prof
+*.profraw
+*.gcda
+*.gcno
 
 # Language/tool caches
 __pycache__/

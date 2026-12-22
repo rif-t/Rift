@@ -6,6 +6,11 @@
 #include <charconv>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 
 namespace rift {
 
@@ -42,10 +47,22 @@ struct UInt128
     static UInt128 multiply(UInt128 a, UInt128 b, bool& overflow)
     {
         if (a.high == 0 && b.high == 0) {
+#if defined(_MSC_VER) && defined(_M_X64)
+            std::uint64_t high = 0;
+            const std::uint64_t low = _umul128(a.low, b.low, &high);
+            overflow = false;
+            return {high, low};
+#elif defined(__SIZEOF_INT128__)
+            using NativeUInt128 = unsigned __int128;
+            const NativeUInt128 product = static_cast<NativeUInt128>(a.low) * b.low;
+            overflow = false;
+            return {static_cast<std::uint64_t>(product >> 64), static_cast<std::uint64_t>(product)};
+#else
             if (b.low == 0 || a.low <= UINT64_MAX / b.low) {
                 overflow = false;
                 return {0, a.low * b.low};
             }
+#endif
         }
         std::uint32_t x[4] = {static_cast<std::uint32_t>(a.low), static_cast<std::uint32_t>(a.low >> 32), static_cast<std::uint32_t>(a.high), static_cast<std::uint32_t>(a.high >> 32)};
         std::uint32_t y[4] = {static_cast<std::uint32_t>(b.low), static_cast<std::uint32_t>(b.low >> 32), static_cast<std::uint32_t>(b.high), static_cast<std::uint32_t>(b.high >> 32)};
@@ -75,6 +92,24 @@ struct UInt128
             remainder = {0, value.low % divisor.low};
             return {0, value.low / divisor.low};
         }
+#if defined(_MSC_VER) && defined(_M_X64)
+        if (divisor.high == 0) {
+            const std::uint64_t quotientHigh = value.high / divisor.low;
+            const std::uint64_t remainderHigh = value.high % divisor.low;
+            std::uint64_t remainderLow = 0;
+            const std::uint64_t quotientLow = _udiv128(remainderHigh, value.low, divisor.low, &remainderLow);
+            remainder = {0, remainderLow};
+            return {quotientHigh, quotientLow};
+        }
+#elif defined(__SIZEOF_INT128__)
+        using NativeUInt128 = unsigned __int128;
+        const NativeUInt128 nativeValue = (static_cast<NativeUInt128>(value.high) << 64) | value.low;
+        const NativeUInt128 nativeDivisor = (static_cast<NativeUInt128>(divisor.high) << 64) | divisor.low;
+        const NativeUInt128 nativeQuotient = nativeValue / nativeDivisor;
+        const NativeUInt128 nativeRemainder = nativeValue % nativeDivisor;
+        remainder = {static_cast<std::uint64_t>(nativeRemainder >> 64), static_cast<std::uint64_t>(nativeRemainder)};
+        return {static_cast<std::uint64_t>(nativeQuotient >> 64), static_cast<std::uint64_t>(nativeQuotient)};
+#endif
         UInt128 quotient{}, rem{};
         for (int bit = 127; bit >= 0; --bit) {
             const bool carry = (rem.high >> 63) != 0;
@@ -161,12 +196,25 @@ struct WideInteger
     std::string toBase(unsigned base, bool uppercase = false) const { return (negative && !(magnitude == UInt128{}) ? "-" : "") + magnitude.toBase(base, uppercase); }
 };
 
+namespace detail {
+inline unsigned integerTypeWidth(std::string_view type, bool isUnsigned)
+{
+    const std::string_view suffix = type.substr(isUnsigned ? 4 : 3);
+    if (suffix == "8") return 8;
+    if (suffix == "16") return 16;
+    if (suffix == "32") return 32;
+    if (suffix == "64") return 64;
+    if (suffix == "128") return 128;
+    return static_cast<unsigned>(std::stoi(std::string(suffix)));
+}
+}
+
 inline bool integerFitsType(const WideInteger& value, const std::string& type)
 {
     if (type == "int") return integerFitsType(value, "int32");
     if (type == "bool") return false;
     const bool isUnsigned = type.starts_with("uint");
-    const int bits = std::stoi(type.substr(isUnsigned ? 4 : 3));
+    const unsigned bits = detail::integerTypeWidth(type, isUnsigned);
     if (value.negative && isUnsigned) return false;
     UInt128 limit{};
     if (bits == 128) {

@@ -64,7 +64,7 @@ std::unique_ptr<Expression> Parser::parseLogicalOr()
     auto left = parseLogicalAnd();
     while (current().type == TokenType::Or) {
         consume(); auto right = parseLogicalAnd();
-        auto expression = std::make_unique<Expression>(); expression->type = Expression::Type::Binary; expression->operation = "||";
+        auto expression = std::make_unique<Expression>(); expression->type = Expression::Type::Binary; expression->operation = "||"; expression->fastOperation = Operator::LogicalOr;
         expression->left = std::move(left); expression->right = std::move(right); left = std::move(expression);
     }
     return left;
@@ -75,7 +75,7 @@ std::unique_ptr<Expression> Parser::parseLogicalAnd()
     auto left = parseEquality();
     while (current().type == TokenType::And) {
         consume(); auto right = parseEquality();
-        auto expression = std::make_unique<Expression>(); expression->type = Expression::Type::Binary; expression->operation = "&&";
+        auto expression = std::make_unique<Expression>(); expression->type = Expression::Type::Binary; expression->operation = "&&"; expression->fastOperation = Operator::LogicalAnd;
         expression->left = std::move(left); expression->right = std::move(right); left = std::move(expression);
     }
     return left;
@@ -86,7 +86,9 @@ std::unique_ptr<Expression> Parser::parseEquality()
     auto left = parseComparison();
     while (current().type == TokenType::EqualEqual || current().type == TokenType::NotEqual) {
         const auto op = consume().type; auto right = parseComparison();
-        auto expression = std::make_unique<Expression>(); expression->type = Expression::Type::Binary; expression->operation = op == TokenType::EqualEqual ? "==" : "!=";
+        auto expression = std::make_unique<Expression>(); expression->type = Expression::Type::Binary;
+        expression->operation = op == TokenType::EqualEqual ? "==" : "!=";
+        expression->fastOperation = op == TokenType::EqualEqual ? Operator::Equal : Operator::NotEqual;
         expression->left = std::move(left); expression->right = std::move(right); left = std::move(expression);
     }
     return left;
@@ -99,6 +101,7 @@ std::unique_ptr<Expression> Parser::parseComparison()
         const auto op = consume().type; auto right = parseAdditive();
         auto expression = std::make_unique<Expression>(); expression->type = Expression::Type::Binary;
         expression->operation = op == TokenType::Less ? "<" : op == TokenType::LessEqual ? "<=" : op == TokenType::Greater ? ">" : ">=";
+        expression->fastOperation = op == TokenType::Less ? Operator::Less : op == TokenType::LessEqual ? Operator::LessEqual : op == TokenType::Greater ? Operator::Greater : Operator::GreaterEqual;
         expression->left = std::move(left); expression->right = std::move(right); left = std::move(expression);
     }
     return left;
@@ -115,6 +118,7 @@ std::unique_ptr<Expression> Parser::parseAdditive()
         auto expression = std::make_unique<Expression>();
         expression->type = Expression::Type::Binary;
         expression->operation = operation == TokenType::Plus ? "+" : "-";
+        expression->fastOperation = operation == TokenType::Plus ? Operator::Add : Operator::Subtract;
         expression->left = std::move(left);
         expression->right = std::move(right);
         left = std::move(expression);
@@ -134,6 +138,7 @@ std::unique_ptr<Expression> Parser::parseMultiplicative()
         auto expression = std::make_unique<Expression>();
         expression->type = Expression::Type::Binary;
         expression->operation = operation == TokenType::Multiply ? "*" : operation == TokenType::Divide ? "/" : "%";
+        expression->fastOperation = operation == TokenType::Multiply ? Operator::Multiply : operation == TokenType::Divide ? Operator::Divide : Operator::Remainder;
         expression->left = std::move(left);
         expression->right = std::move(right);
         left = std::move(expression);
@@ -153,6 +158,7 @@ std::unique_ptr<Expression> Parser::parsePower()
         auto expression = std::make_unique<Expression>();
         expression->type = Expression::Type::Binary;
         expression->operation = "^";
+        expression->fastOperation = Operator::Power;
         expression->left = std::move(left);
         expression->right = std::move(right);
         left = std::move(expression);
@@ -170,6 +176,7 @@ std::unique_ptr<Expression> Parser::parseUnary()
     auto expression = std::make_unique<Expression>();
     expression->type = Expression::Type::Unary;
     expression->operation = operation == TokenType::Minus ? "-" : "!";
+    expression->fastOperation = operation == TokenType::Minus ? Operator::Subtract : Operator::LogicalNot;
     expression->left = parseUnary();
     setSpan(*expression, start, position_);
     return expression;
