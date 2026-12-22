@@ -15,6 +15,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(RIFT_CORE_SOURCES
+    src/compiler.cpp
     src/decimal.cpp
     src/fmt.cpp
     src/interpreter.cpp
@@ -22,6 +23,7 @@ set(RIFT_CORE_SOURCES
     src/interpreter_values.cpp
     src/lexer.cpp
     src/module_loader.cpp
+    src/native_runtime.cpp
     src/parser.cpp
     src/parser_expressions.cpp
     src/semantic_analysis.cpp
@@ -29,12 +31,14 @@ set(RIFT_CORE_SOURCES
 
 set(RIFT_PUBLIC_HEADERS
     include/rift/ast.h
+    include/rift/compiler.h
     include/rift/decimal.h
     include/rift/fmt.h
     include/rift/integer.h
     include/rift/interpreter.h
     include/rift/lexer.h
     include/rift/module_loader.h
+    include/rift/native_runtime.h
     include/rift/parser.h
     include/rift/semantic_analysis.h
     include/rift/utf.h
@@ -78,6 +82,10 @@ install(FILES
 
 add_executable(rift src/main.cpp)
 target_link_libraries(rift PRIVATE rift_core)
+target_compile_definitions(rift_core PRIVATE
+    "RIFT_NATIVE_INCLUDE_DIR=\"${PROJECT_SOURCE_DIR}/include\""
+    "RIFT_NATIVE_LIB_PATH=\"$<TARGET_FILE:rift_core>\""
+)
 
 option(RIFT_ENABLE_LTO "Enable link-time optimization when supported" OFF)
 if(RIFT_ENABLE_LTO)
@@ -111,6 +119,7 @@ add_rift_test(loops)
 add_rift_test(type_system)
 add_rift_test(integration)
 add_rift_test(imports)
+add_rift_test(native)
 
 add_executable(rift_module_loader_api_test tests/module_loader_api.cpp)
 target_link_libraries(rift_module_loader_api_test PRIVATE rift_core)
