@@ -87,10 +87,9 @@ int main(int argc, char* argv[])
         Program program = loadProgram(sourcePath);
 
         if (emitCppMode) {
-            const AnalysisResult analysis = validateProgram(program);
-            const std::string cpp = generateNativeCpp(program, analysis);
             if (options.emitCppPath.empty()) {
-                std::cout << cpp;
+                const AnalysisResult analysis = validateProgram(program);
+                std::cout << generateNativeCpp(program, analysis);
             } else {
                 compileToNative(program, options);
             }

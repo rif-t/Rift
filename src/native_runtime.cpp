@@ -11,6 +11,22 @@
 namespace rift::native {
 using namespace rift::runtime;
 
+[[noreturn]] void throwAt(std::size_t line, std::size_t column, const std::string& message)
+{
+    if (message.starts_with("at line ")) throw std::runtime_error(message);
+    throw std::runtime_error("at line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message);
+}
+
+[[noreturn]] void throwAt(std::size_t line, std::size_t column, const char* message)
+{
+    throwAt(line, column, std::string(message));
+}
+
+[[noreturn]] void failRuntime(const char* message)
+{
+    throw std::runtime_error(message);
+}
+
 namespace {
 WideInteger integerFromBits(unsigned bits, bool isUnsigned, bool negative = false, bool maximum = true)
 {
@@ -526,6 +542,73 @@ void printValues(bool newline, const std::vector<RuntimeValue>& values)
         for (const auto& value : values) output += stringify(value);
     }
     rift::fmt::write(output, newline);
+}
+
+void printEmpty(bool newline)
+{
+    rift::fmt::write("", newline);
+}
+
+void printBool(bool newline, bool value)
+{
+    rift::fmt::write(value ? "true" : "false", newline);
+}
+
+void printI32(bool newline, std::int32_t value)
+{
+    rift::fmt::write(std::to_string(value), newline);
+}
+
+void printI64(bool newline, std::int64_t value)
+{
+    rift::fmt::write(std::to_string(value), newline);
+}
+
+void printF32(bool newline, float value)
+{
+    rift::fmt::write(stringify(value), newline);
+}
+
+void printF64(bool newline, double value)
+{
+    rift::fmt::write(stringify(value), newline);
+}
+
+void printChar(bool newline, char16_t value)
+{
+    rift::fmt::write(utf16ToUtf8(std::u16string(1, value)), newline);
+}
+
+void printStr(bool newline, const std::u16string& value)
+{
+    std::vector<rift::fmt::Argument> noArgs;
+    rift::fmt::write(rift::fmt::format(utf16ToUtf8(value), noArgs), newline);
+}
+
+PrintArgs::PrintArgs(std::size_t reserve)
+{
+    auto* vec = new std::vector<RuntimeValue>();
+    if (reserve) vec->reserve(reserve);
+    data = vec;
+}
+
+PrintArgs::~PrintArgs()
+{
+    delete static_cast<std::vector<RuntimeValue>*>(data);
+}
+
+void PrintArgs::push(bool value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
+void PrintArgs::push(std::int32_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxI32(value)); }
+void PrintArgs::push(std::int64_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxI64(value)); }
+void PrintArgs::push(float value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
+void PrintArgs::push(double value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
+void PrintArgs::push(char16_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
+void PrintArgs::push(const std::u16string& value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
+void PrintArgs::push(const RuntimeValue& value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
+
+void PrintArgs::emit(bool newline) const
+{
+    printValues(newline, *static_cast<const std::vector<RuntimeValue>*>(data));
 }
 
 void ensureInitialized(const RuntimeValue& value, const char* name)

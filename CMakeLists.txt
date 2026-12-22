@@ -14,16 +14,19 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set(RIFT_CORE_SOURCES
-    src/compiler.cpp
+set(RIFT_NATIVE_RT_SOURCES
     src/decimal.cpp
     src/fmt.cpp
+    src/interpreter_values.cpp
+    src/native_runtime.cpp
+)
+
+set(RIFT_CORE_SOURCES
+    src/compiler.cpp
     src/interpreter.cpp
     src/interpreter_expressions.cpp
-    src/interpreter_values.cpp
     src/lexer.cpp
     src/module_loader.cpp
-    src/native_runtime.cpp
     src/parser.cpp
     src/parser_expressions.cpp
     src/semantic_analysis.cpp
@@ -44,6 +47,26 @@ set(RIFT_PUBLIC_HEADERS
     include/rift/utf.h
 )
 
+add_library(rift_native_rt STATIC
+    ${RIFT_NATIVE_RT_SOURCES}
+    include/rift/ast.h
+    include/rift/decimal.h
+    include/rift/fmt.h
+    include/rift/integer.h
+    include/rift/native_runtime.h
+    include/rift/utf.h
+    src/interpreter_internal.h
+)
+add_library(rift::native_rt ALIAS rift_native_rt)
+set_target_properties(rift_native_rt PROPERTIES EXPORT_NAME native_rt)
+target_compile_features(rift_native_rt PUBLIC cxx_std_23)
+target_include_directories(rift_native_rt
+    PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include/rift>
+        $<INSTALL_INTERFACE:include>
+)
+
 add_library(rift_core STATIC
     ${RIFT_CORE_SOURCES}
     ${RIFT_PUBLIC_HEADERS}
@@ -52,6 +75,7 @@ add_library(rift_core STATIC
 add_library(rift::core ALIAS rift_core)
 set_target_properties(rift_core PROPERTIES EXPORT_NAME core)
 target_compile_features(rift_core PUBLIC cxx_std_23)
+target_link_libraries(rift_core PUBLIC rift_native_rt)
 target_include_directories(rift_core
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
@@ -71,7 +95,7 @@ write_basic_package_version_file(
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
 )
-install(TARGETS rift_core EXPORT RiftTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(TARGETS rift_native_rt rift_core EXPORT RiftTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/rift DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(EXPORT RiftTargets FILE RiftTargets.cmake NAMESPACE rift:: DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Rift")
 install(FILES
@@ -84,7 +108,7 @@ add_executable(rift src/main.cpp)
 target_link_libraries(rift PRIVATE rift_core)
 target_compile_definitions(rift_core PRIVATE
     "RIFT_NATIVE_INCLUDE_DIR=\"${PROJECT_SOURCE_DIR}/include\""
-    "RIFT_NATIVE_LIB_PATH=\"$<TARGET_FILE:rift_core>\""
+    "RIFT_NATIVE_LIB_PATH=\"$<TARGET_FILE:rift_native_rt>\""
 )
 
 option(RIFT_ENABLE_LTO "Enable link-time optimization when supported" OFF)

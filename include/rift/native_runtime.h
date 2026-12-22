@@ -42,16 +42,21 @@ struct LoopGuard {
     ~LoopGuard() { stack.pop_back(); }
 };
 
-[[noreturn]] inline void throwAt(std::size_t line, std::size_t column, const std::string& message)
+[[noreturn]] void throwAt(std::size_t line, std::size_t column, const std::string& message);
+[[noreturn]] void throwAt(std::size_t line, std::size_t column, const char* message);
+
+template <typename T>
+[[noreturn]] inline T fail(const char* message)
 {
-    if (message.starts_with("at line ")) throw std::runtime_error(message);
-    throw std::runtime_error("at line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message);
+    throw std::runtime_error(message);
 }
 
-[[noreturn]] inline void throwAt(std::size_t line, std::size_t column, const char* message)
+[[noreturn]] inline void failVoid(const char* message)
 {
-    throwAt(line, column, std::string(message));
+    throw std::runtime_error(message);
 }
+
+[[noreturn]] void failRuntime(const char* message);
 
 inline LoopState& findLoop(std::vector<LoopState>& loops, std::string_view target, std::string_view member)
 {
@@ -418,6 +423,33 @@ std::string inferType(const RuntimeValue& value);
 std::string valueTypeName(const RuntimeValue& value);
 RuntimeValue typeBuiltin(FastCall call, const std::vector<RuntimeValue>& args);
 void printValues(bool newline, const std::vector<RuntimeValue>& values);
+void printEmpty(bool newline);
+void printBool(bool newline, bool value);
+void printI32(bool newline, std::int32_t value);
+void printI64(bool newline, std::int64_t value);
+void printF32(bool newline, float value);
+void printF64(bool newline, double value);
+void printChar(bool newline, char16_t value);
+void printStr(bool newline, const std::u16string& value);
+
+// Type-erased print argument collector so generated C++ does not instantiate
+// std::vector<RuntimeValue> or std::variant move/copy/destroy machinery.
+struct PrintArgs {
+    void* data = nullptr;
+    explicit PrintArgs(std::size_t reserve = 0);
+    ~PrintArgs();
+    PrintArgs(const PrintArgs&) = delete;
+    PrintArgs& operator=(const PrintArgs&) = delete;
+    void push(bool value);
+    void push(std::int32_t value);
+    void push(std::int64_t value);
+    void push(float value);
+    void push(double value);
+    void push(char16_t value);
+    void push(const std::u16string& value);
+    void push(const RuntimeValue& value);
+    void emit(bool newline) const;
+};
 std::uint64_t toLoopCount(const RuntimeValue& value, const char* purpose);
 void ensureInitialized(const RuntimeValue& value, const char* name);
 RuntimeValue makeIntFromLiteral(std::uint64_t high, std::uint64_t low, bool negative, bool isUnsigned, std::uint8_t bitWidth);
