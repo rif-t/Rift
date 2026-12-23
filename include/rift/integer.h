@@ -20,7 +20,11 @@ struct UInt128
     std::uint64_t low = 0;
 
     friend bool operator==(UInt128 a, UInt128 b) { return a.high == b.high && a.low == b.low; }
+    friend bool operator!=(UInt128 a, UInt128 b) { return !(a == b); }
     friend bool operator<(UInt128 a, UInt128 b) { return a.high < b.high || (a.high == b.high && a.low < b.low); }
+    friend bool operator<=(UInt128 a, UInt128 b) { return !(b < a); }
+    friend bool operator>(UInt128 a, UInt128 b) { return b < a; }
+    friend bool operator>=(UInt128 a, UInt128 b) { return !(a < b); }
 
     static UInt128 add(UInt128 a, UInt128 b, bool& overflow)
     {
@@ -181,6 +185,47 @@ struct UInt128
         }
         std::reverse(result.begin(), result.end());
         return result;
+    }
+};
+
+struct NativeI128
+{
+    std::uint64_t lo = 0;
+    std::int64_t hi = 0;
+
+    friend bool operator==(NativeI128 a, NativeI128 b) noexcept { return a.hi == b.hi && a.lo == b.lo; }
+    friend bool operator!=(NativeI128 a, NativeI128 b) noexcept { return !(a == b); }
+    friend bool operator<(NativeI128 a, NativeI128 b) noexcept { return a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo); }
+    friend bool operator<=(NativeI128 a, NativeI128 b) noexcept { return !(b < a); }
+    friend bool operator>(NativeI128 a, NativeI128 b) noexcept { return b < a; }
+    friend bool operator>=(NativeI128 a, NativeI128 b) noexcept { return !(a < b); }
+
+    bool isNegative() const noexcept { return hi < 0; }
+
+    UInt128 magnitude() const noexcept
+    {
+        if (hi >= 0) return {static_cast<std::uint64_t>(hi), lo};
+        const std::uint64_t nlo = std::uint64_t{0} - lo;
+        const std::uint64_t nhi = ~static_cast<std::uint64_t>(hi) + static_cast<std::uint64_t>(lo == 0);
+        return {nhi, nlo};
+    }
+
+    static NativeI128 fromMagnitude(UInt128 mag, bool negative) noexcept
+    {
+        if (!negative) return {mag.low, static_cast<std::int64_t>(mag.high)};
+        const std::uint64_t nlo = std::uint64_t{0} - mag.low;
+        const std::uint64_t nhi = ~mag.high + static_cast<std::uint64_t>(mag.low == 0);
+        return {nlo, static_cast<std::int64_t>(nhi)};
+    }
+
+    static NativeI128 fromSigned(std::int64_t v) noexcept
+    {
+        return {static_cast<std::uint64_t>(v), v < 0 ? std::int64_t{-1} : std::int64_t{0}};
+    }
+
+    static NativeI128 fromUnsigned(std::uint64_t v) noexcept
+    {
+        return {v, 0};
     }
 };
 

@@ -62,6 +62,16 @@ std::size_t typeSize(const std::string& type)
 }
 }
 
+RuntimeValue boxI8(std::int8_t value)
+{
+    return boxSigned(static_cast<std::int64_t>(value), 8);
+}
+
+RuntimeValue boxI16(std::int16_t value)
+{
+    return boxSigned(static_cast<std::int64_t>(value), 16);
+}
+
 RuntimeValue boxI32(std::int32_t value)
 {
     const bool negative = value < 0;
@@ -80,6 +90,21 @@ RuntimeValue boxI64(std::int64_t value)
     return WideInteger{UInt128{0, magnitude}, negative, false, 64};
 }
 
+RuntimeValue boxI128(NativeI128 value)
+{
+    return WideInteger{value.magnitude(), value.isNegative(), false, 128};
+}
+
+RuntimeValue boxU8(std::uint8_t value)
+{
+    return WideInteger{UInt128{0, value}, false, true, 8};
+}
+
+RuntimeValue boxU16(std::uint16_t value)
+{
+    return WideInteger{UInt128{0, value}, false, true, 16};
+}
+
 RuntimeValue boxU32(std::uint32_t value)
 {
     return WideInteger{UInt128{0, value}, false, true, 32};
@@ -88,6 +113,11 @@ RuntimeValue boxU32(std::uint32_t value)
 RuntimeValue boxU64(std::uint64_t value)
 {
     return WideInteger{UInt128{0, value}, false, true, 64};
+}
+
+RuntimeValue boxU128(UInt128 value)
+{
+    return WideInteger{value, false, true, 128};
 }
 
 RuntimeValue boxSigned(std::int64_t value, unsigned bits)
@@ -102,6 +132,24 @@ RuntimeValue boxSigned(std::int64_t value, unsigned bits)
 RuntimeValue boxUnsigned(std::uint64_t value, unsigned bits)
 {
     return WideInteger{UInt128{0, value}, false, true, static_cast<std::uint8_t>(bits)};
+}
+
+std::int8_t unboxI8(const RuntimeValue& value, const char* name)
+{
+    const RuntimeValue checked = validateValue(value, "int8", name);
+    const auto& i = std::get<WideInteger>(checked);
+    return i.negative
+        ? static_cast<std::int8_t>(-static_cast<std::int64_t>(i.magnitude.low))
+        : static_cast<std::int8_t>(i.magnitude.low);
+}
+
+std::int16_t unboxI16(const RuntimeValue& value, const char* name)
+{
+    const RuntimeValue checked = validateValue(value, "int16", name);
+    const auto& i = std::get<WideInteger>(checked);
+    return i.negative
+        ? static_cast<std::int16_t>(-static_cast<std::int64_t>(i.magnitude.low))
+        : static_cast<std::int16_t>(i.magnitude.low);
 }
 
 std::int32_t unboxI32(const RuntimeValue& value, const char* name)
@@ -122,6 +170,25 @@ std::int64_t unboxI64(const RuntimeValue& value, const char* name)
         : static_cast<std::int64_t>(i.magnitude.low);
 }
 
+NativeI128 unboxI128(const RuntimeValue& value, const char* name)
+{
+    const RuntimeValue checked = validateValue(value, "int128", name);
+    const auto& i = std::get<WideInteger>(checked);
+    return NativeI128::fromMagnitude(i.magnitude, i.negative);
+}
+
+std::uint8_t unboxU8(const RuntimeValue& value, const char* name)
+{
+    const RuntimeValue checked = validateValue(value, "uint8", name);
+    return static_cast<std::uint8_t>(std::get<WideInteger>(checked).magnitude.low);
+}
+
+std::uint16_t unboxU16(const RuntimeValue& value, const char* name)
+{
+    const RuntimeValue checked = validateValue(value, "uint16", name);
+    return static_cast<std::uint16_t>(std::get<WideInteger>(checked).magnitude.low);
+}
+
 std::uint32_t unboxU32(const RuntimeValue& value, const char* name)
 {
     const RuntimeValue checked = validateValue(value, "uint32", name);
@@ -134,6 +201,12 @@ std::uint64_t unboxU64(const RuntimeValue& value, const char* name)
     return std::get<WideInteger>(checked).magnitude.low;
 }
 
+UInt128 unboxU128(const RuntimeValue& value, const char* name)
+{
+    const RuntimeValue checked = validateValue(value, "uint128", name);
+    return std::get<WideInteger>(checked).magnitude;
+}
+
 float unboxF32(const RuntimeValue& value, const char* name)
 {
     const RuntimeValue checked = validateValue(value, "float", name);
@@ -144,6 +217,75 @@ double unboxF64(const RuntimeValue& value, const char* name)
 {
     const RuntimeValue checked = validateValue(value, "double", name);
     return std::get<double>(checked);
+}
+
+Decimal unboxDecimal(const RuntimeValue& value, const char* name)
+{
+    const RuntimeValue checked = validateValue(value, "decimal", name);
+    return std::get<Decimal>(checked);
+}
+
+Decimal decimalFromSigned(std::int64_t value)
+{
+    const bool negative = value < 0;
+    const std::uint64_t mag = negative ? (std::uint64_t{0} - static_cast<std::uint64_t>(value)) : static_cast<std::uint64_t>(value);
+    return Decimal{UInt128{0, mag}, negative, 0};
+}
+
+Decimal decimalFromUnsigned(std::uint64_t value)
+{
+    return Decimal{UInt128{0, value}, false, 0};
+}
+
+Decimal decimalFromI128(NativeI128 value)
+{
+    const UInt128 mag = value.magnitude();
+    if (mag.high) return Decimal::parse((value.isNegative() ? "-" : "") + mag.toString());
+    return Decimal{mag, value.isNegative() && mag != UInt128{}, 0};
+}
+
+Decimal decimalFromU128(UInt128 value)
+{
+    if (value.high) return Decimal::parse(value.toString());
+    return Decimal{value, false, 0};
+}
+
+double i128ToDouble(NativeI128 value)
+{
+    const RuntimeValue v = validateValue(boxI128(value), "double", "conversion");
+    return std::get<double>(v);
+}
+
+double u128ToDouble(UInt128 value)
+{
+    const RuntimeValue v = validateValue(boxU128(value), "double", "conversion");
+    return std::get<double>(v);
+}
+
+float i128ToFloat(NativeI128 value, const char* name)
+{
+    const RuntimeValue v = validateValue(boxI128(value), "float", name);
+    return std::get<float>(v);
+}
+
+float u128ToFloat(UInt128 value, const char* name)
+{
+    const RuntimeValue v = validateValue(boxU128(value), "float", name);
+    return std::get<float>(v);
+}
+
+float decimalToFloat(const Decimal& value, const char* name)
+{
+    const float converted = static_cast<float>(value.toLongDouble());
+    if (!std::isfinite(converted)) throw std::runtime_error(std::string("Value for '") + name + "' is outside the range of float");
+    return converted;
+}
+
+double decimalToDouble(const Decimal& value, const char* name)
+{
+    const double converted = static_cast<double>(value.toLongDouble());
+    if (!std::isfinite(converted)) throw std::runtime_error(std::string("Value for '") + name + "' is outside the range of double");
+    return converted;
 }
 
 bool unboxBool(const RuntimeValue& value, const char* context)
@@ -554,6 +696,16 @@ void printBool(bool newline, bool value)
     rift::fmt::write(value ? "true" : "false", newline);
 }
 
+void printI8(bool newline, std::int8_t value)
+{
+    rift::fmt::write(std::to_string(static_cast<int>(value)), newline);
+}
+
+void printI16(bool newline, std::int16_t value)
+{
+    rift::fmt::write(std::to_string(static_cast<int>(value)), newline);
+}
+
 void printI32(bool newline, std::int32_t value)
 {
     rift::fmt::write(std::to_string(value), newline);
@@ -564,6 +716,38 @@ void printI64(bool newline, std::int64_t value)
     rift::fmt::write(std::to_string(value), newline);
 }
 
+void printI128(bool newline, NativeI128 value)
+{
+    const UInt128 mag = value.magnitude();
+    std::string text = (value.isNegative() && mag != UInt128{} ? "-" : "") + mag.toString();
+    rift::fmt::write(text, newline);
+}
+
+void printU8(bool newline, std::uint8_t value)
+{
+    rift::fmt::write(std::to_string(static_cast<unsigned>(value)), newline);
+}
+
+void printU16(bool newline, std::uint16_t value)
+{
+    rift::fmt::write(std::to_string(static_cast<unsigned>(value)), newline);
+}
+
+void printU32(bool newline, std::uint32_t value)
+{
+    rift::fmt::write(std::to_string(value), newline);
+}
+
+void printU64(bool newline, std::uint64_t value)
+{
+    rift::fmt::write(std::to_string(value), newline);
+}
+
+void printU128(bool newline, UInt128 value)
+{
+    rift::fmt::write(value.toString(), newline);
+}
+
 void printF32(bool newline, float value)
 {
     rift::fmt::write(stringify(value), newline);
@@ -572,6 +756,11 @@ void printF32(bool newline, float value)
 void printF64(bool newline, double value)
 {
     rift::fmt::write(stringify(value), newline);
+}
+
+void printDecimal(bool newline, const Decimal& value)
+{
+    rift::fmt::write(value.toString(), newline);
 }
 
 void printChar(bool newline, char16_t value)
@@ -598,10 +787,19 @@ PrintArgs::~PrintArgs()
 }
 
 void PrintArgs::push(bool value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
+void PrintArgs::push(std::int8_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxI8(value)); }
+void PrintArgs::push(std::int16_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxI16(value)); }
 void PrintArgs::push(std::int32_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxI32(value)); }
 void PrintArgs::push(std::int64_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxI64(value)); }
+void PrintArgs::push(NativeI128 value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxI128(value)); }
+void PrintArgs::push(std::uint8_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxU8(value)); }
+void PrintArgs::push(std::uint16_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxU16(value)); }
+void PrintArgs::push(std::uint32_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxU32(value)); }
+void PrintArgs::push(std::uint64_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxU64(value)); }
+void PrintArgs::push(UInt128 value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(boxU128(value)); }
 void PrintArgs::push(float value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
 void PrintArgs::push(double value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
+void PrintArgs::push(const Decimal& value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
 void PrintArgs::push(char16_t value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
 void PrintArgs::push(const std::u16string& value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }
 void PrintArgs::push(const RuntimeValue& value) { static_cast<std::vector<RuntimeValue>*>(data)->push_back(value); }

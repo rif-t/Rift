@@ -5,6 +5,8 @@
 
 #include "compiler.h"
 #include "interpreter.h"
+#include "ir.h"
+#include "ir_builder.h"
 #include "module_loader.h"
 
 using namespace rift;
@@ -17,6 +19,7 @@ void printUsage()
               << "  rift build <file> -o <output>       Compile to native executable\n"
               << "  rift --compile <file> -o <output>   Compile to native executable\n"
               << "  rift --emit-cpp <file> [-o <out>]   Emit generated C++23 source\n"
+              << "  rift --emit-ir <file> [--no-opt]    Emit Rift IR (and validate it)\n"
               << "  rift --run-native <file>            Compile to native executable and run\n";
 }
 
@@ -42,10 +45,11 @@ int main(int argc, char* argv[])
     const std::string first = argv[1];
     const bool buildMode = first == "build" || first == "--compile";
     const bool emitCppMode = first == "--emit-cpp";
+    const bool emitIrMode = first == "--emit-ir";
     const bool runNativeMode = first == "--run-native";
 
     try {
-        if (!buildMode && !emitCppMode && !runNativeMode) {
+        if (!buildMode && !emitCppMode && !emitIrMode && !runNativeMode) {
             Program program = loadProgram(first);
             Interpreter interpreter;
             interpreter.run(program);
@@ -55,6 +59,31 @@ int main(int argc, char* argv[])
         if (argc < 3) {
             printUsage();
             return 1;
+        }
+
+        if (emitIrMode) {
+            std::string sourcePath;
+            bool optimize = true;
+            for (int i = 2; i < argc; ++i) {
+                const std::string arg = argv[i];
+                if (arg == "--no-opt" || arg == "-O0") optimize = false;
+                else if (sourcePath.empty()) sourcePath = arg;
+                else throw std::runtime_error("Unexpected argument: " + arg);
+            }
+            if (sourcePath.empty()) {
+                printUsage();
+                return 1;
+            }
+            Program program = loadProgram(sourcePath);
+            const AnalysisResult analysis = validateProgram(program);
+            ir::IrProgram irProgram = ir::buildIr(program, analysis);
+            ir::validateIr(irProgram);
+            if (optimize) {
+                ir::optimizeIr(irProgram);
+                ir::validateIr(irProgram);
+            }
+            std::cout << ir::dumpIr(irProgram);
+            return 0;
         }
 
         std::string sourcePath;

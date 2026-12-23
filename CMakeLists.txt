@@ -6,7 +6,7 @@ if(NOT RIFT_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
 endif()
 
 project(Rift
-    VERSION 0.3.0
+    VERSION 0.4.0
     LANGUAGES CXX
 )
 
@@ -25,6 +25,10 @@ set(RIFT_CORE_SOURCES
     src/compiler.cpp
     src/interpreter.cpp
     src/interpreter_expressions.cpp
+    src/ir.cpp
+    src/ir_builder.cpp
+    src/ir_optimizer.cpp
+    src/ir_to_cpp.cpp
     src/lexer.cpp
     src/module_loader.cpp
     src/parser.cpp
@@ -39,6 +43,7 @@ set(RIFT_PUBLIC_HEADERS
     include/rift/fmt.h
     include/rift/integer.h
     include/rift/interpreter.h
+    include/rift/ir.h
     include/rift/lexer.h
     include/rift/module_loader.h
     include/rift/native_runtime.h
